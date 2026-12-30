@@ -106,7 +106,7 @@ function mapNativeGoogleAuthError(err: unknown): string {
     return 'Google Sign-In was cancelled.';
   }
   if (code === '10' || /developer_error/i.test(rawMessage)) {
-    return 'Google Sign-In setup incomplete: register package com.emart.shopping and the APK SHA-1/SHA-256 fingerprints in Firebase Console → Project Settings → Android app (see the GitHub Actions build log for the exact fingerprints).';
+    return 'Google Sign-In configuration mismatch (code 10 / DEVELOPER_ERROR). This APK’s exact SHA-1 fingerprint must match the one registered for com.emart.shopping in Firebase Console (note: GitHub Actions generates a new debug keystore on each run unless a fixed keystore secret is set).';
   }
   if (code === '7' || /network/i.test(rawMessage)) {
     return 'Network error during Google Sign-In. Check your internet connection and try again.';

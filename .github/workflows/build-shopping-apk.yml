@@ -183,6 +183,9 @@ jobs:
 
           if [ -f android/app/google-services.json ]; then
             cp android/app/google-services.json /tmp/emart-shopping-overlay/google-services.json
+          elif [ -f android/app/src/main/google-services.json ]; then
+            echo "WARN: Found google-services.json inside src/main/; moving to required Gradle path android/app/google-services.json"
+            cp android/app/src/main/google-services.json /tmp/emart-shopping-overlay/google-services.json
           fi
 
           rm -rf android
@@ -195,6 +198,34 @@ jobs:
           cp /tmp/emart-shopping-overlay/ic_launcher_background.xml android/app/src/main/res/values/ic_launcher_background.xml
           if [ -f /tmp/emart-shopping-overlay/google-services.json ]; then
             cp /tmp/emart-shopping-overlay/google-services.json android/app/google-services.json
+            echo "=== Verifying google-services.json matches Firebase project & package com.emart.shopping ==="
+            node -e '
+              const fs = require("fs");
+              const gs = JSON.parse(fs.readFileSync("android/app/google-services.json", "utf8"));
+              const fc = JSON.parse(fs.readFileSync("../firebase-applet-config.json", "utf8"));
+              const pid = gs?.project_info?.project_id;
+              if (pid !== fc.projectId) {
+                console.error(`ERROR: google-services.json project_id (${pid}) != firebase-applet-config.json (${fc.projectId})`);
+                process.exit(1);
+              }
+              const client = (gs.client || []).find(c => c?.client_info?.android_client_info?.package_name === "com.emart.shopping");
+              if (!client) {
+                console.error("ERROR: google-services.json does not contain package_name com.emart.shopping");
+                process.exit(1);
+              }
+              const webClient = (client.oauth_client || []).find(o => o.client_type === 3 && o.client_id === fc.oAuthClientId);
+              if (!webClient) {
+                console.error(`ERROR: google-services.json missing Web OAuth Client (client_type: 3) matching ${fc.oAuthClientId}`);
+                process.exit(1);
+              }
+              const hashes = (client.oauth_client || [])
+                .filter(o => o.client_type === 1 && o?.android_info?.package_name === "com.emart.shopping" && o?.android_info?.certificate_hash)
+                .map(o => o.android_info.certificate_hash.toLowerCase());
+              console.log(`OK: project_id=${pid}, package=com.emart.shopping, webClientId matches.`);
+              console.log(`Registered Android SHA-1 certificate_hash entries in google-services.json: ${hashes.length ? hashes.join(", ") : "(none)"}`);
+            '
+          else
+            echo "WARN: android-shopping/android/app/google-services.json not found; com.google.gms.google-services plugin will be skipped."
           fi
           rm -rf android/app/src/main/res/mipmap-*
           cp -r /tmp/emart-shopping-overlay/res/mipmap-* android/app/src/main/res/
@@ -221,10 +252,27 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
+          if [ -n "${ANDROID_DEBUG_KEYSTORE_BASE64}" ]; then
+            echo "Restoring persistent debug keystore from ANDROID_DEBUG_KEYSTORE_BASE64 secret..."
+            mkdir -p "${HOME}/.android"
+            echo "${ANDROID_DEBUG_KEYSTORE_BASE64}" | base64 --decode > "${HOME}/.android/debug.keystore"
+          else
+            echo "NOTE: ANDROID_DEBUG_KEYSTORE_BASE64 not set; Gradle will generate a runner-local debug keystore (its SHA-1 may differ on every GitHub Actions run)."
+          fi
           chmod +x gradlew
           ./gradlew clean assembleDebug assembleRelease --no-daemon --stacktrace
+
+          if [ -f app/google-services.json ]; then
+            if [ -d app/build/generated/res/google-services ]; then
+              echo "OK: com.google.gms.google-services generated Android Firebase resources."
+            else
+              echo "ERROR: google-services.json was present, but com.google.gms.google-services did not generate resources!"
+              exit 1
+            fi
+          fi
 
           echo "=== Inspecting actual Gradle APK output directory ==="
           if [ ! -d app/build/outputs ]; then
@@ -342,6 +390,27 @@ jobs:
             if [ -n "${SHA1_VALUE}" ] && [ -n "${SHA256_VALUE}" ]; then
               echo "Android Signing Certificate SHA-1 (${LABEL}): ${SHA1_VALUE}"
               echo "Android Signing Certificate SHA-256 (${LABEL}): ${SHA256_VALUE}"
+
+              local GS_PATH="${GITHUB_WORKSPACE}/android-shopping/android/app/google-services.json"
+              if [ -f "${GS_PATH}" ]; then
+                local NORM_SHA1
+                NORM_SHA1="$(printf '%s' "${SHA1_VALUE}" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+                node -e '
+                  const fs = require("fs");
+                  const gs = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+                  const actual = process.argv[2];
+                  const label = process.argv[3];
+                  const client = (gs.client || []).find(c => c?.client_info?.android_client_info?.package_name === "com.emart.shopping");
+                  const hashes = (client?.oauth_client || [])
+                    .filter(o => o.client_type === 1 && o?.android_info?.package_name === "com.emart.shopping" && o?.android_info?.certificate_hash)
+                    .map(o => o.android_info.certificate_hash.toLowerCase());
+                  if (hashes.includes(actual)) {
+                    console.log(`SHA-1 MATCH (${label}): matches registered certificate_hash in google-services.json.`);
+                  } else {
+                    console.log(`WARNING — SHA-1 MISMATCH (${label}): ${actual} is NOT listed in google-services.json (${hashes.join(", ") || "none"}). Google Sign-In will fail with error code 10 (DEVELOPER_ERROR) until this SHA-1 is added in Firebase Console (Project Settings -> com.emart.shopping) and a permanent keystore secret is configured.`);
+                  }
+                ' "${GS_PATH}" "${NORM_SHA1}" "${LABEL}"
+              fi
             else
               echo "Status: No embedded signing certificate found in $(basename "${APK_PATH}")."
               if [ "${REQUIRED}" = "true" ]; then

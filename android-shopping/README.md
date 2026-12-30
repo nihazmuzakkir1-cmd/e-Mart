@@ -36,16 +36,18 @@ Without keystore secrets, the workflow still outputs `e-mart-shopping.apk` (unsi
 The app uses native Capacitor Google Sign-In (`@codetrix-studio/capacitor-google-auth`) exchanged with Firebase Authentication via `GoogleAuthProvider.credential(idToken)` → `signInWithCredential`.
 
 - **Android Package Name:** `com.emart.shopping`
-- **Web OAuth Client ID (already configured in `strings.xml` and `capacitor.config.ts`):** `1025198316911-c5ltfeuo4dt8i1uh0qtumdlkghkhj2s5.apps.googleusercontent.com`
+- **Google Services File (required Gradle path):** `android-shopping/android/app/google-services.json` (do **not** place it under `src/main/`)
+- **Web OAuth Client ID (matches `google-services.json`, `strings.xml`, `capacitor.config.ts`, and `firebase-applet-config.json`):** `1025198316911-c5ltfeuo4dt8i1uh0qtumdlkghkhj2s5.apps.googleusercontent.com`
 - **Firebase Project:** `gen-lang-client-0885046563`
 
-Before Google Sign-In succeeds on an installed APK (otherwise Google Play Services returns error code `10` / `DEVELOPER_ERROR`):
-1. Run the **Build e MART Shopping APK** GitHub Actions workflow and copy the **SHA-1** and **SHA-256** fingerprints printed under `Debug Signing Certificate Fingerprints` (for `e-mart-shopping-debug.apk`) and/or `Release Signing Certificate Fingerprints` (for your signed `e-mart-shopping.apk`).
-2. Open **Firebase Console → Project Settings → Your apps → Add app → Android**.
-3. Register package name `com.emart.shopping` and add both the **SHA-1** and **SHA-256** fingerprints. (Google Cloud Console will automatically create the matching Android OAuth 2.0 Client ID.)
-4. Open **Firebase Console → Authentication → Sign-in method** and confirm **Google** is enabled with Web Client ID `1025198316911-c5ltfeuo4dt8i1uh0qtumdlkghkhj2s5.apps.googleusercontent.com` (and **Email/Password** remains enabled).
-5. Optional: download `google-services.json` from Firebase Console and place it at `android-shopping/android/app/google-services.json` (the workflow preserves it if present, though the build succeeds without it).
-6. Rebuild and install the APK, then test Google Sign-In, Email/Password login, Guest Shopping, logout, and session persistence on a physical Android device.
+Important notes before Google Sign-In succeeds on an installed APK:
+1. GitHub Actions generates a **new random `debug.keystore` on every fresh runner VM** unless you configure a fixed keystore secret. If a rebuilt debug APK's SHA-1 does not match the `certificate_hash` registered in Firebase Console, Google Play Services returns error code **`10` (`DEVELOPER_ERROR`)**.
+   - **Recommended (permanent):** Configure `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` in GitHub Secrets, and register that release keystore's **SHA-1** and **SHA-256** in Firebase Console → Project Settings → `com.emart.shopping`.
+   - **Optional (fixed debug APK):** Base64-encode a persistent `debug.keystore` into the GitHub Secret `ANDROID_DEBUG_KEYSTORE_BASE64` so every debug APK keeps the exact same SHA-1.
+2. In **Firebase Console → Authentication → Sign-in method**, confirm **Google** is enabled using Web Client ID `1025198316911-c5ltfeuo4dt8i1uh0qtumdlkghkhj2s5.apps.googleusercontent.com` (and **Email/Password** remains enabled).
+3. After updating fingerprints in Firebase Console, re-download `google-services.json` to `android-shopping/android/app/google-services.json`, push to GitHub, run **Build e MART Shopping APK**, and verify the workflow log prints **`SHA-1 MATCH`**.
+4. Test Google Sign-In, Email/Password login, Guest Shopping, logout, and session persistence on a physical Android device.
 
 Note: Email/Password login, Guest Shopping, cart, wishlist, UPI/COD checkout, and order tracking work independently of Google Sign-In.
+
 
