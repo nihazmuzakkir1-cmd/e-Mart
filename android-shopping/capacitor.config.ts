@@ -34,13 +34,11 @@ const config: CapacitorConfig = {
     cleartext: false,
     allowNavigation: [
       '*.googleapis.com',
-      '*.firebaseapp.com',
       '*.firebaseio.com',
       '*.googleusercontent.com',
       '*.gstatic.com',
       'fonts.googleapis.com',
       'fonts.gstatic.com',
-      'accounts.google.com',
     ],
   },
   android: {

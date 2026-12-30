@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.webkit.CookieManager;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -22,19 +23,29 @@ public class MainActivity extends BridgeActivity {
         if (this.bridge != null && this.bridge.getWebView() != null) {
             WebView webView = this.bridge.getWebView();
             WebSettings settings = webView.getSettings();
+            settings.setJavaScriptEnabled(true);
             settings.setDomStorageEnabled(true);
             settings.setDatabaseEnabled(true);
             settings.setAllowFileAccess(false);
             settings.setAllowContentAccess(true);
+            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
             settings.setMediaPlaybackRequiresUserGesture(false);
             settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
-            // Handle external payment/communication schemes (UPI, tel, mailto, geo, WhatsApp) natively
+            // Persist auth cookies and sessions across app restarts
+            CookieManager cookieManager = CookieManager.getInstance();
+            cookieManager.setAcceptCookie(true);
+            cookieManager.setAcceptThirdPartyCookies(webView, true);
+
+            // Handle external payment/communication schemes natively and block broken embedded OAuth handler pages
             webView.setWebViewClient(new BridgeWebViewClient(this.bridge) {
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                     Uri uri = request.getUrl();
                     String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "";
+                    String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
+                    String path = uri.getPath() != null ? uri.getPath().toLowerCase() : "";
+
                     if (
                         "upi".equals(scheme) ||
                         "tel".equals(scheme) ||
@@ -54,6 +65,20 @@ public class MainActivity extends BridgeActivity {
                         }
                         return true;
                     }
+
+                    // Never strand the user on Firebase's "The requested action is invalid." WebView handler page
+                    if (
+                        host.endsWith("firebaseapp.com") && path.contains("/__/auth/") ||
+                        "accounts.google.com".equals(host)
+                    ) {
+                        Toast.makeText(
+                            MainActivity.this,
+                            "Please use Email & Password sign-in in the Android app.",
+                            Toast.LENGTH_LONG
+                        ).show();
+                        return true;
+                    }
+
                     return super.shouldOverrideUrlLoading(view, request);
                 }
             });

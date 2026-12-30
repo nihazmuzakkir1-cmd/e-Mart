@@ -66,6 +66,7 @@ import {
   fetchSyncedCustomerReturns,
   getAuthProviderLabel,
   hasPasswordProvider,
+  isNativeAndroidWebView,
   saveCustomerAddress,
   saveCustomerProfile,
   sendCustomerPasswordReset,
@@ -799,6 +800,13 @@ export function CustomerSettingsView({
                 </svg>
                 Continue with Google
               </button>
+              {isNativeAndroidWebView() && (
+                <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 leading-relaxed">
+                  In the Android app, please use <strong>Email &amp; Password</strong> sign-in or{' '}
+                  <strong>Create Account</strong> (Google popup login requires native Android OAuth
+                  setup).
+                </p>
+              )}
               <p className="text-[11px] text-slate-500">
                 Prefer guest shopping? You can still browse, add to cart, checkout, and track orders
                 without signing in.

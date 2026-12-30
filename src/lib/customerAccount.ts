@@ -44,9 +44,22 @@ function makeCustomerDocId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${rand}`;
 }
 
+export function isNativeAndroidWebView(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as {
+    Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
+  };
+  if (typeof win.Capacitor?.isNativePlatform === 'function' && win.Capacitor.isNativePlatform()) {
+    return true;
+  }
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  return /\bAndroid\b/i.test(ua) && /;\s*wv\)/i.test(ua);
+}
+
 export function mapAuthError(err: unknown): string {
   const code =
     err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  const rawMessage = err instanceof Error ? err.message : '';
   switch (code) {
     case 'auth/email-already-in-use':
       return 'An account with this email is already registered. Please sign in or reset your password.';
@@ -60,17 +73,34 @@ export function mapAuthError(err: unknown): string {
     case 'auth/wrong-password':
     case 'auth/invalid-credential':
       return 'Incorrect email or password. Please try again or reset your password.';
+    case 'auth/user-disabled':
+      return 'This account has been disabled. Please contact e MART support.';
     case 'auth/too-many-requests':
       return 'Too many attempts. Please wait a moment and try again.';
     case 'auth/requires-recent-login':
       return 'For your security, please sign out and sign in again before changing your password.';
     case 'auth/operation-not-allowed':
-      return 'Email/Password sign-in is not enabled yet in Firebase Authentication. You can continue with Google Sign-In or enable Email/Password in the Firebase Console.';
+      return 'Email/Password sign-in is not enabled yet in Firebase Authentication. You can continue with Google Sign-In on the web or enable Email/Password in the Firebase Console.';
+    case 'auth/unauthorized-domain':
+      return 'This app domain is not yet authorized in Firebase Authentication. Please sign in with Email & Password or add the domain in Firebase Console → Authentication → Settings → Authorized domains.';
+    case 'auth/popup-blocked':
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'Popup sign-in is not supported in this browser or Android WebView. Please sign in with Email & Password or continue shopping as a Guest.';
+    case 'auth/invalid-action-code':
+    case 'auth/expired-action-code':
+      return 'This authentication link or action is invalid or has expired. Please try again.';
+    case 'auth/web-storage-unsupported':
+      return 'Browser storage is blocked. Enable cookies/storage and try again.';
+    case 'auth/network-request-failed':
+      return 'Network error. Check your internet connection and try again.';
     case 'auth/popup-closed-by-user':
       return 'Google Sign-In was cancelled.';
     default:
-      return err instanceof Error && err.message && !err.message.startsWith('{')
-        ? err.message
+      if (/requested action is invalid/i.test(rawMessage)) {
+        return 'Google popup sign-in is unavailable inside the Android app WebView. Please sign in with Email & Password below or continue shopping as a Guest.';
+      }
+      return rawMessage && !rawMessage.startsWith('{')
+        ? rawMessage
         : 'Authentication failed. Please try again.';
   }
 }
@@ -90,6 +120,11 @@ export function getAuthProviderLabel(user: User | null): string {
 }
 
 export async function signInCustomerGoogle(): Promise<User> {
+  if (isNativeAndroidWebView()) {
+    throw new Error(
+      'Google Sign-In popups are blocked inside the Android app WebView. Please sign in with your Email & Password (or create an account) on the right, or continue shopping as a Guest. Native Google Sign-In requires configuring an Android OAuth client and google-services.json.'
+    );
+  }
   try {
     const cred = await signInWithPopup(auth, googleProvider);
     await ensureCustomerProfile(cred.user);
