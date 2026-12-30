@@ -261,9 +261,9 @@ jobs:
               APKSIGNER="${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner"
               ZIPALIGN="${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/zipalign"
               "${ZIPALIGN}" -f -p 4 "${RELEASE_APK}" /tmp/emart-shopping-aligned.apk
-              echo "=== Release Signing Certificate Fingerprints (add to Firebase Console -> com.emart.shopping) ==="
-              keytool -list -v -keystore /tmp/emart-shopping-release.jks -storepass "${ANDROID_KEYSTORE_PASSWORD}" -alias "${ANDROID_KEY_ALIAS}" | grep -E "SHA1:|SHA256:" || true
               "${APKSIGNER}" sign \
+                --v1-signing-enabled true \
+                --v2-signing-enabled true \
                 --ks /tmp/emart-shopping-release.jks \
                 --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
                 --ks-key-alias "${ANDROID_KEY_ALIAS}" \
@@ -272,10 +272,12 @@ jobs:
                 /tmp/emart-shopping-aligned.apk
               "${APKSIGNER}" verify "${TARGET_RELEASE}"
               rm -f /tmp/emart-shopping-release.jks /tmp/emart-shopping-aligned.apk
+              echo "RELEASE_APK_SIGNED=true" >> "${GITHUB_ENV}"
               echo "Signed release APK verified: ${TARGET_RELEASE}"
             else
               echo "NOTE: Release keystore secrets not set; copying unsigned release APK as e-mart-shopping.apk."
               echo "NOTE: Install e-mart-shopping-debug.apk for direct device testing, or add keystore secrets to produce an installable signed release APK."
+              echo "RELEASE_APK_SIGNED=false" >> "${GITHUB_ENV}"
               cp "${RELEASE_APK}" "${TARGET_RELEASE}"
             fi
           else
@@ -283,14 +285,7 @@ jobs:
             exit 1
           fi
 
-          echo "=== Debug Signing Certificate Fingerprints (for e-mart-shopping-debug.apk) ==="
-          if [ -f "${HOME}/.android/debug.keystore" ]; then
-            keytool -list -v -keystore "${HOME}/.android/debug.keystore" -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
-          else
-            echo "NOTE: Debug keystore not found at ${HOME}/.android/debug.keystore"
-          fi
-
-          echo "=== Verifying artifact files and SHA-256 checksums ==="
+          echo "=== Verifying artifact files and APK file checksums ==="
           cd "${ARTIFACTS_DIR}"
           test -f e-mart-shopping.apk
           test -s e-mart-shopping.apk
@@ -308,8 +303,68 @@ jobs:
 
           echo "Release artifact directory: ${ARTIFACTS_DIR}"
           ls -lh "${ARTIFACTS_DIR}"
-          echo "SHA-256 checksums:"
+          echo "APK File SHA-256 Checksums (for download verification, NOT signing certificates):"
           cat SHA256SUMS.txt
+
+      - name: Print Android Signing Certificate SHA-1 and SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARTIFACTS_DIR="${GITHUB_WORKSPACE}/android-shopping/release-artifacts"
+          DEBUG_APK="${ARTIFACTS_DIR}/e-mart-shopping-debug.apk"
+          RELEASE_APK="${ARTIFACTS_DIR}/e-mart-shopping.apk"
+
+          print_apk_certificate() {
+            local LABEL="$1"
+            local APK_PATH="$2"
+            local REQUIRED="$3"
+
+            echo "----------------------------------------------------------------"
+            echo "Android Signing Certificate — ${LABEL}"
+            echo "APK File: $(basename "${APK_PATH}")"
+
+            if [ ! -f "${APK_PATH}" ] || [ ! -s "${APK_PATH}" ]; then
+              echo "Status: APK file not found or empty."
+              if [ "${REQUIRED}" = "true" ]; then
+                exit 1
+              fi
+              return 0
+            fi
+
+            local CERT_OUT
+            CERT_OUT="$(keytool -printcert -jarfile "${APK_PATH}" 2>&1 || true)"
+
+            local SHA1_VALUE
+            local SHA256_VALUE
+            SHA1_VALUE="$(printf '%s\n' "${CERT_OUT}" | awk '/SHA1:/ {sub(/^[[:space:]]*SHA1:[[:space:]]*/, ""); print; exit}')"
+            SHA256_VALUE="$(printf '%s\n' "${CERT_OUT}" | awk '/SHA256:/ {sub(/^[[:space:]]*SHA256:[[:space:]]*/, ""); print; exit}')"
+
+            if [ -n "${SHA1_VALUE}" ] && [ -n "${SHA256_VALUE}" ]; then
+              echo "Android Signing Certificate SHA-1 (${LABEL}): ${SHA1_VALUE}"
+              echo "Android Signing Certificate SHA-256 (${LABEL}): ${SHA256_VALUE}"
+            else
+              echo "Status: No embedded signing certificate found in $(basename "${APK_PATH}")."
+              if [ "${REQUIRED}" = "true" ]; then
+                echo "ERROR: Expected signed ${LABEL} APK, but keytool did not find SHA-1/SHA-256!"
+                printf '%s\n' "${CERT_OUT}"
+                exit 1
+              fi
+            fi
+          }
+
+          print_apk_certificate "Debug APK" "${DEBUG_APK}" "true"
+
+          if [ "${RELEASE_APK_SIGNED:-false}" = "true" ]; then
+            print_apk_certificate "Release APK" "${RELEASE_APK}" "true"
+          else
+            echo "----------------------------------------------------------------"
+            echo "Android Signing Certificate — Release APK"
+            echo "APK File: e-mart-shopping.apk"
+            echo "Status: Release APK is unsigned because GitHub keystore secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) are not configured."
+            echo "Action: Add those secrets to sign the release APK, or use the Debug APK Android Signing Certificate SHA-1 and SHA-256 printed above for e-mart-shopping-debug.apk."
+          fi
+
+          echo "----------------------------------------------------------------"
 
       - name: Upload e MART Shopping APK Artifacts
         uses: actions/upload-artifact@v4
