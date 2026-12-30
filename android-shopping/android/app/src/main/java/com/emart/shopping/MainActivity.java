@@ -10,6 +10,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
+import com.codetrixstudio.capacitor.GoogleAuth.GoogleAuth;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 
@@ -18,6 +19,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(GoogleAuth.class);
         super.onCreate(savedInstanceState);
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
@@ -73,7 +75,7 @@ public class MainActivity extends BridgeActivity {
                     ) {
                         Toast.makeText(
                             MainActivity.this,
-                            "Please use Email & Password sign-in in the Android app.",
+                            "Please use the Google Sign-In button or Email & Password in the e MART app.",
                             Toast.LENGTH_LONG
                         ).show();
                         return true;

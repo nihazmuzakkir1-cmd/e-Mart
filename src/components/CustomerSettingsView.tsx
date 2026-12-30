@@ -65,6 +65,7 @@ import {
   fetchSyncedCustomerOrders,
   fetchSyncedCustomerReturns,
   getAuthProviderLabel,
+  hasNativeGoogleAuth,
   hasPasswordProvider,
   isNativeAndroidWebView,
   saveCustomerAddress,
@@ -800,11 +801,10 @@ export function CustomerSettingsView({
                 </svg>
                 Continue with Google
               </button>
-              {isNativeAndroidWebView() && (
+              {isNativeAndroidWebView() && !hasNativeGoogleAuth() && (
                 <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 leading-relaxed">
-                  In the Android app, please use <strong>Email &amp; Password</strong> sign-in or{' '}
-                  <strong>Create Account</strong> (Google popup login requires native Android OAuth
-                  setup).
+                  Please install the latest rebuilt e MART APK to enable native Google Sign-In, or
+                  sign in with <strong>Email &amp; Password</strong> / <strong>Create Account</strong>.
                 </p>
               )}
               <p className="text-[11px] text-slate-500">

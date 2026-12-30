@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { auth, googleProvider, testConnection } from './lib/firebase';
+import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { auth, testConnection } from './lib/firebase';
 import {
   fetchActiveProducts,
   fetchAdminPaymentSettings,
@@ -36,6 +36,7 @@ import {
   mergeCartItemsOnLogin,
   mergeWishlistOnLogin,
   recordCustomerOrderRef,
+  signInWithGoogleCredentialAuto,
   syncCustomerWishlist,
 } from './lib/customerAccount';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -539,10 +540,10 @@ export default function App() {
 
   const handleSignIn = async () => {
     try {
-      await signInWithPopup(auth, googleProvider);
+      await signInWithGoogleCredentialAuto();
       showToast('Signed in successfully');
-    } catch {
-      showToast('Sign-in was cancelled or blocked.');
+    } catch (err) {
+      showToast(err instanceof Error && err.message ? err.message : 'Sign-in was cancelled or blocked.');
     }
   };
 

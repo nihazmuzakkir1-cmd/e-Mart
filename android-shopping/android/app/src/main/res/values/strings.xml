@@ -4,4 +4,5 @@
     <string name="title_activity_main">e MART</string>
     <string name="package_name">com.emart.shopping</string>
     <string name="custom_url_scheme">com.emart.shopping</string>
+    <string name="server_client_id">1025198316911-c5ltfeuo4dt8i1uh0qtumdlkghkhj2s5.apps.googleusercontent.com</string>
 </resources>

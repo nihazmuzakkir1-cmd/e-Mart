@@ -2,9 +2,11 @@ import {
   createUserWithEmailAndPassword,
   EmailAuthProvider,
   fetchSignInMethodsForEmail,
+  GoogleAuthProvider,
   reauthenticateWithCredential,
   sendEmailVerification,
   sendPasswordResetEmail,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -26,6 +28,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, googleProvider } from './firebase';
+import firebaseConfig from '../../firebase-applet-config.json';
 import {
   CartItem,
   CustomerAccountProfile,
@@ -44,6 +47,44 @@ function makeCustomerDocId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${rand}`;
 }
 
+interface NativeGoogleAuthUser {
+  idToken?: string;
+  authentication?: {
+    idToken?: string;
+    accessToken?: string;
+  };
+  email?: string;
+  name?: string;
+}
+
+interface NativeGoogleAuthPlugin {
+  initialize: (options?: {
+    clientId?: string;
+    scopes?: string[];
+    grantOfflineAccess?: boolean;
+  }) => Promise<void>;
+  signIn: () => Promise<NativeGoogleAuthUser>;
+  signOut: () => Promise<void>;
+}
+
+let nativeGoogleAuthInitialized = false;
+
+function getNativeGoogleAuthPlugin(): NativeGoogleAuthPlugin | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as {
+    Capacitor?: { Plugins?: { GoogleAuth?: NativeGoogleAuthPlugin } };
+  };
+  const plugin = win.Capacitor?.Plugins?.GoogleAuth;
+  if (plugin && typeof plugin.signIn === 'function') {
+    return plugin;
+  }
+  return null;
+}
+
+export function hasNativeGoogleAuth(): boolean {
+  return Boolean(getNativeGoogleAuthPlugin());
+}
+
 export function isNativeAndroidWebView(): boolean {
   if (typeof window === 'undefined') return false;
   const win = window as unknown as {
@@ -54,6 +95,34 @@ export function isNativeAndroidWebView(): boolean {
   }
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
   return /\bAndroid\b/i.test(ua) && /;\s*wv\)/i.test(ua);
+}
+
+function mapNativeGoogleAuthError(err: unknown): string {
+  const code =
+    err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  const rawMessage = err instanceof Error ? err.message : String(err || '');
+
+  if (code === '12501' || /cancel/i.test(rawMessage)) {
+    return 'Google Sign-In was cancelled.';
+  }
+  if (code === '10' || /developer_error/i.test(rawMessage)) {
+    return 'Google Sign-In setup incomplete: register package com.emart.shopping and the APK SHA-1/SHA-256 fingerprints in Firebase Console → Project Settings → Android app (see the GitHub Actions build log for the exact fingerprints).';
+  }
+  if (code === '7' || /network/i.test(rawMessage)) {
+    return 'Network error during Google Sign-In. Check your internet connection and try again.';
+  }
+  if (code === '12500') {
+    return 'Google Sign-In failed on this device. Verify Google Play Services is updated and that the Google provider is enabled in Firebase Authentication.';
+  }
+  if (code === 'auth/account-exists-with-different-credential') {
+    return 'An account with this verified email already exists with a different sign-in method. Please sign in with your existing method.';
+  }
+  if (code.startsWith('auth/')) {
+    return mapAuthError(err);
+  }
+  return rawMessage && !rawMessage.startsWith('{')
+    ? rawMessage
+    : 'Google Sign-In failed. Please try again or use Email & Password.';
 }
 
 export function mapAuthError(err: unknown): string {
@@ -119,19 +188,50 @@ export function getAuthProviderLabel(user: User | null): string {
   return 'Account';
 }
 
-export async function signInCustomerGoogle(): Promise<User> {
+export async function signInWithGoogleCredentialAuto(): Promise<User> {
   if (isNativeAndroidWebView()) {
-    throw new Error(
-      'Google Sign-In popups are blocked inside the Android app WebView. Please sign in with your Email & Password (or create an account) on the right, or continue shopping as a Guest. Native Google Sign-In requires configuring an Android OAuth client and google-services.json.'
-    );
+    const plugin = getNativeGoogleAuthPlugin();
+    if (!plugin) {
+      throw new Error(
+        'Native Google Sign-In plugin is missing in this APK build. Please install the latest rebuilt e MART APK, or sign in with Email & Password / continue as a Guest.'
+      );
+    }
+    try {
+      if (!nativeGoogleAuthInitialized && typeof plugin.initialize === 'function') {
+        await plugin.initialize({
+          clientId: firebaseConfig.oAuthClientId,
+          scopes: ['profile', 'email'],
+          grantOfflineAccess: false,
+        });
+        nativeGoogleAuthInitialized = true;
+      }
+      const gUser = await plugin.signIn();
+      const idToken = gUser?.authentication?.idToken || gUser?.idToken || '';
+      if (!idToken) {
+        throw new Error(
+          'Google Sign-In did not return an ID token. Verify the Web OAuth Client ID and Android SHA-1/SHA-256 setup in Firebase Console.'
+        );
+      }
+      const credential = GoogleAuthProvider.credential(idToken);
+      const userCred = await signInWithCredential(auth, credential);
+      return userCred.user;
+    } catch (err) {
+      throw new Error(mapNativeGoogleAuthError(err));
+    }
   }
+
   try {
     const cred = await signInWithPopup(auth, googleProvider);
-    await ensureCustomerProfile(cred.user);
     return cred.user;
   } catch (err) {
     throw new Error(mapAuthError(err));
   }
+}
+
+export async function signInCustomerGoogle(): Promise<User> {
+  const user = await signInWithGoogleCredentialAuto();
+  await ensureCustomerProfile(user);
+  return user;
 }
 
 export async function signInCustomerEmail(email: string, password: string): Promise<User> {
@@ -240,6 +340,24 @@ export async function changeCustomerPassword(
 }
 
 export async function signOutCustomer(): Promise<void> {
+  if (isNativeAndroidWebView()) {
+    const plugin = getNativeGoogleAuthPlugin();
+    if (plugin && typeof plugin.signOut === 'function') {
+      try {
+        if (!nativeGoogleAuthInitialized && typeof plugin.initialize === 'function') {
+          await plugin.initialize({
+            clientId: firebaseConfig.oAuthClientId,
+            scopes: ['profile', 'email'],
+            grantOfflineAccess: false,
+          });
+          nativeGoogleAuthInitialized = true;
+        }
+        await plugin.signOut();
+      } catch {
+        // non-fatal: still complete Firebase sign-out below
+      }
+    }
+  }
   await signOut(auth);
 }
 
