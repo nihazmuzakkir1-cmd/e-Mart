@@ -14,6 +14,11 @@ on:
       - 'android-delivery-partner/**'
       - '.github/workflows/build-delivery-apk.yml'
 
+env:
+  ANDROID_COMPILE_SDK: '34'
+  ANDROID_BUILD_TOOLS: '34.0.0'
+  CMDLINE_TOOLS_ZIP: 'commandlinetools-linux-11076708_latest.zip'
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -21,30 +26,109 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Setup Java 17
+      - name: Setup JDK 17 (Temurin)
+        id: setup-java
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure and Install Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
 
-      - name: Install dependencies & scaffold official Capacitor 6 Android project
+          # Choose an existing writable SDK root on ubuntu-latest or fall back to $HOME/android-sdk
+          if [ -n "${ANDROID_HOME:-}" ] && [ -d "${ANDROID_HOME}" ]; then
+            SDK_ROOT="${ANDROID_HOME}"
+          elif [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -d "${ANDROID_SDK_ROOT}" ]; then
+            SDK_ROOT="${ANDROID_SDK_ROOT}"
+          elif [ -d "/usr/local/lib/android/sdk" ]; then
+            SDK_ROOT="/usr/local/lib/android/sdk"
+          else
+            SDK_ROOT="${HOME}/android-sdk"
+            mkdir -p "${SDK_ROOT}"
+          fi
+
+          # Ensure official Android cmdline-tools are installed under cmdline-tools/latest
+          SDKMANAGER_BIN="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "${SDKMANAGER_BIN}" ]; then
+            # Check if another cmdline-tools version exists on the runner
+            EXISTING_SM="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+            if [ -n "${EXISTING_SM}" ]; then
+              SDKMANAGER_BIN="${EXISTING_SM}"
+            else
+              echo "Installing Android command-line tools into ${SDK_ROOT}/cmdline-tools/latest ..."
+              TMP_DIR="$(mktemp -d)"
+              curl -fsSL "https://dl.google.com/android/repository/${CMDLINE_TOOLS_ZIP}" -o "${TMP_DIR}/cmdline-tools.zip"
+              unzip -q "${TMP_DIR}/cmdline-tools.zip" -d "${TMP_DIR}"
+              mkdir -p "${SDK_ROOT}/cmdline-tools"
+              rm -rf "${SDK_ROOT}/cmdline-tools/latest"
+              mv "${TMP_DIR}/cmdline-tools" "${SDK_ROOT}/cmdline-tools/latest"
+              rm -rf "${TMP_DIR}"
+              SDKMANAGER_BIN="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+            fi
+          fi
+
+          chmod +x "${SDKMANAGER_BIN}"
+
+          # Persist ANDROID_HOME, ANDROID_SDK_ROOT, JAVA_HOME, and PATH for all subsequent steps
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "JAVA_HOME=${JAVA_HOME}" >> "${GITHUB_ENV}"
+          echo "${SDK_ROOT}/cmdline-tools/latest/bin" >> "${GITHUB_PATH}"
+          echo "$(dirname "${SDKMANAGER_BIN}")" >> "${GITHUB_PATH}"
+          echo "${SDK_ROOT}/platform-tools" >> "${GITHUB_PATH}"
+
+          # Accept all Android SDK licenses automatically
+          set +o pipefail
+          yes | "${SDKMANAGER_BIN}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null
+          set -o pipefail
+
+          # Install exact platform-tools, Android API 34 platform, and build-tools 34.0.0 for Capacitor 6
+          "${SDKMANAGER_BIN}" --sdk_root="${SDK_ROOT}" \
+            "platform-tools" \
+            "platforms;android-${ANDROID_COMPILE_SDK}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}"
+
+      - name: Verify Java & Android SDK Environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "=== Java ==="
+          java -version
+          echo "JAVA_HOME=${JAVA_HOME}"
+
+          echo "=== Android SDK ==="
+          echo "ANDROID_HOME=${ANDROID_HOME}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT}"
+
+          test -d "${ANDROID_HOME}"
+          test -d "${ANDROID_HOME}/platform-tools"
+          test -d "${ANDROID_HOME}/platforms/android-${ANDROID_COMPILE_SDK}"
+          test -d "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}"
+          test -f "${ANDROID_HOME}/licenses/android-sdk-license"
+
+          ls -la "${ANDROID_HOME}/platforms"
+          ls -la "${ANDROID_HOME}/build-tools"
+          echo "Android SDK verification passed."
+
+      - name: Install Dependencies & Scaffold Capacitor 6 Android Project
         working-directory: android-delivery-partner
+        shell: bash
         env:
           EMART_BASE_URL: ${{ github.event.inputs.emart_base_url || 'https://ais-pre-hktsc2rxgrb66mjkm3wm6s-312689396723.asia-east1.run.app' }}
         run: |
           set -euo pipefail
-          npm install
+          npm install --no-audit --no-fund
 
-          # Preserve our hardened manifest, MainActivity, and strings.xml while
-          # generating the full Gradle wrapper, launcher icons, and AGP 8+ scaffold.
+          # Back up hardened app files before generating clean Capacitor 6 Gradle scaffold
+          rm -rf /tmp/emart-android-overlay
           mkdir -p /tmp/emart-android-overlay
           cp android/app/src/main/AndroidManifest.xml /tmp/emart-android-overlay/AndroidManifest.xml
           cp android/app/src/main/java/com/emart/deliverypartner/MainActivity.java /tmp/emart-android-overlay/MainActivity.java
@@ -53,32 +137,55 @@ jobs:
           rm -rf android
           npx cap add android
 
+          # Restore custom manifest, MainActivity, and strings.xml
           cp /tmp/emart-android-overlay/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           mkdir -p android/app/src/main/java/com/emart/deliverypartner
           cp /tmp/emart-android-overlay/MainActivity.java android/app/src/main/java/com/emart/deliverypartner/MainActivity.java
           cp /tmp/emart-android-overlay/strings.xml android/app/src/main/res/values/strings.xml
 
+          # Pin sdk.dir explicitly in local.properties and verify Capacitor 6 SDK levels
+          echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
+          echo "=== android/local.properties ==="
+          cat android/local.properties
+
+          if [ -f android/variables.gradle ]; then
+            echo "=== android/variables.gradle ==="
+            cat android/variables.gradle
+          fi
+
+          # Ensure JDK 17 compatibility in Gradle properties
+          grep -q '^org.gradle.jvmargs=' android/gradle.properties || echo 'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8' >> android/gradle.properties
+          grep -q '^android.useAndroidX=' android/gradle.properties || echo 'android.useAndroidX=true' >> android/gradle.properties
+          grep -q '^android.enableJetifier=' android/gradle.properties || echo 'android.enableJetifier=true' >> android/gradle.properties
+
+          # Sync web assets and plugins (uses @capacitor/geolocation)
           npx cap sync android
 
-      - name: Compile Android APK
+      - name: Compile Android APK (Debug)
         working-directory: android-delivery-partner/android
+        shell: bash
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew --version
+          ./gradlew clean assembleDebug --no-daemon --stacktrace
 
       - name: Generate SHA-256 Checksum
         working-directory: android-delivery-partner/android/app/build/outputs/apk/debug
+        shell: bash
         run: |
+          set -euo pipefail
+          test -f app-debug.apk
           sha256sum app-debug.apk > app-debug.apk.sha256
           cat app-debug.apk.sha256
           ls -lh app-debug.apk
 
-      - name: Upload Official e MART Delivery Partner APK Artifact
+      - name: Upload e MART Delivery Partner APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: e-mart-delivery-partner-apk
           path: |
             android-delivery-partner/android/app/build/outputs/apk/debug/app-debug.apk
             android-delivery-partner/android/app/build/outputs/apk/debug/app-debug.apk.sha256
+          if-no-files-found: error
           retention-days: 30
