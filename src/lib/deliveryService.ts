@@ -9,11 +9,13 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocFromServer,
   getDocs,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -352,6 +354,43 @@ export async function updatePartnerAvailabilityAndLocation(
   await updateDoc(doc(db, 'delivery_partners', partnerUid), payload);
 }
 
+function sanitizeTimeline(entries: unknown): DeliveryTimelineEntry[] {
+  if (!Array.isArray(entries)) return [];
+  return entries
+    .filter((entry): entry is DeliveryTimelineEntry => Boolean(entry && typeof entry === 'object'))
+    .map((entry) => {
+      const clean: DeliveryTimelineEntry = {
+        status: entry.status,
+        at: typeof entry.at === 'string' && entry.at ? entry.at : new Date().toISOString(),
+      };
+      if (typeof entry.note === 'string' && entry.note.trim().length > 0) {
+        clean.note = entry.note.trim().slice(0, 300);
+      }
+      return clean;
+    });
+}
+
+function isAllowedPartnerTransition(
+  from: DeliveryAssignmentStatus,
+  to: DeliveryAssignmentStatus
+): boolean {
+  if (from === 'Assigned' || from === 'Pending Assignment') {
+    return to === 'Accepted' || to === 'Rejected';
+  }
+  if (from === 'Accepted') return to === 'Picked Up' || to === 'Rejected';
+  if (from === 'Picked Up') return to === 'Out for Delivery' || to === 'Returned';
+  if (from === 'Out for Delivery') return to === 'Delivered' || to === 'Failed' || to === 'Returned';
+  if (from === 'Failed') return to === 'Out for Delivery' || to === 'Returned';
+  return false;
+}
+
+class DeliveryBusinessError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DeliveryBusinessError';
+  }
+}
+
 export async function updateDeliveryAssignmentStatus(
   assignment: DeliveryAssignment,
   nextStatus: DeliveryAssignmentStatus,
@@ -365,62 +404,234 @@ export async function updateDeliveryAssignmentStatus(
     lat?: number;
     lng?: number;
   }
-): Promise<{ ok: boolean; error?: string }> {
-  const nowIso = new Date().toISOString();
-  const payload: Record<string, unknown> = {
-    status: nextStatus,
-    updatedAt: serverTimestamp(),
-  };
+): Promise<{ ok: boolean; error?: string; refreshRequired?: boolean }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    return {
+      ok: false,
+      error: 'You are not signed in. Please sign in with your Delivery Boy ID and password.',
+    };
+  }
 
+  // Validate required inputs before opening the transaction
+  let rejectionReason = '';
+  let failureReason = '';
+  let returnReason = '';
   if (nextStatus === 'Rejected') {
-    const r = (options?.rejectionReason || '').trim();
-    if (r.length < 3) return { ok: false, error: 'Please enter a rejection reason (at least 3 characters).' };
-    payload.rejectionReason = r.slice(0, 300);
+    rejectionReason = (options?.rejectionReason || '').trim().slice(0, 300);
+    if (rejectionReason.length < 3) {
+      return { ok: false, error: 'Please enter a rejection reason (at least 3 characters).' };
+    }
   }
   if (nextStatus === 'Failed') {
-    const r = (options?.failureReason || '').trim();
-    if (r.length < 3) return { ok: false, error: 'Please enter a failure reason (at least 3 characters).' };
-    payload.failureReason = r.slice(0, 300);
+    failureReason = (options?.failureReason || '').trim().slice(0, 300);
+    if (failureReason.length < 3) {
+      return { ok: false, error: 'Please enter a failure reason (at least 3 characters).' };
+    }
   }
   if (nextStatus === 'Returned') {
-    const r = (options?.returnReason || options?.note || 'Returned to hub').trim();
-    payload.returnReason = r.slice(0, 300);
-  }
-  if (options?.deliveryProofUrl) {
-    payload.deliveryProofUrl = options.deliveryProofUrl;
-  }
-  if (typeof options?.lat === 'number' && typeof options?.lng === 'number') {
-    payload.lastLat = options.lat;
-    payload.lastLng = options.lng;
-    payload.locationUpdatedAt = serverTimestamp();
+    returnReason = (options?.returnReason || options?.note || 'Returned to hub').trim().slice(0, 300);
   }
 
-  if (nextStatus === 'Delivered') {
-    const entered = (options?.otpInput || '').trim();
-    if (!assignment.otpVerified && entered !== assignment.deliveryOtp) {
-      return { ok: false, error: 'Invalid customer OTP. Ask the customer for the 6-digit Delivery OTP.' };
-    }
-    payload.otpVerified = true;
-    payload.otpVerifiedAt = serverTimestamp();
-  }
-
-  const nextEntry: DeliveryTimelineEntry = {
-    status: nextStatus,
-    note:
-      options?.rejectionReason ||
-      options?.failureReason ||
-      options?.returnReason ||
-      options?.note ||
-      (nextStatus === 'Delivered' ? 'OTP verified & handed over' : undefined),
-    at: nowIso,
-  };
-  payload.timeline = [...(assignment.timeline || []), nextEntry].slice(-40);
+  const nowIso = new Date().toISOString();
+  const partnerRef = doc(db, 'delivery_partners', currentUser.uid);
+  const assignmentRef = doc(db, 'delivery_assignments', assignment.id);
 
   try {
-    await updateDoc(doc(db, 'delivery_assignments', assignment.id), payload);
+    await runTransaction(db, async (tx) => {
+      // 1. Verify authenticated Delivery Partner account & unique Delivery Boy ID
+      const partnerSnap = await tx.get(partnerRef);
+      if (!partnerSnap.exists()) {
+        throw new DeliveryBusinessError('Delivery partner profile not found for this account.');
+      }
+      const partnerData = partnerSnap.data() as DeliveryPartnerProfile;
+      if (partnerData.status !== 'approved') {
+        throw new DeliveryBusinessError(
+          partnerData.status === 'suspended'
+            ? 'Your Delivery Partner account is currently suspended.'
+            : 'Your Delivery Partner account is not approved for order updates.'
+        );
+      }
+      const partnerCode = (partnerData.partnerCode || '').trim();
+      if (!partnerCode) {
+        throw new DeliveryBusinessError(
+          'Your unique Delivery Boy ID is missing. Contact Admin to re-approve your account.'
+        );
+      }
+
+      // 2. Re-read live assignment atomically to prevent race conditions / double acceptance
+      const latestSnap = await tx.get(assignmentRef);
+      if (!latestSnap.exists()) {
+        throw new DeliveryBusinessError('This delivery assignment no longer exists.');
+      }
+      const latest = latestSnap.data() as Omit<DeliveryAssignment, 'id'>;
+
+      if (latest.partnerId !== currentUser.uid) {
+        throw new DeliveryBusinessError(
+          'This order is already assigned to another delivery partner.'
+        );
+      }
+      if (latest.partnerCode && latest.partnerCode !== partnerCode) {
+        throw new DeliveryBusinessError(
+          'Your Delivery Boy ID does not match the partner assigned to this order.'
+        );
+      }
+
+      const currentStatus = latest.status;
+
+      // 3. Enforce exact status transition rules with clear messages
+      if (nextStatus === 'Accepted') {
+        if (currentStatus === 'Accepted') {
+          throw new DeliveryBusinessError('This order has already been accepted.');
+        }
+        if (currentStatus === 'Rejected') {
+          throw new DeliveryBusinessError('This order was already rejected and cannot be accepted.');
+        }
+        if (currentStatus === 'Cancelled') {
+          throw new DeliveryBusinessError('This order has been cancelled and cannot be accepted.');
+        }
+        if (currentStatus === 'Delivered' || currentStatus === 'Returned') {
+          throw new DeliveryBusinessError(
+            `This order is already ${currentStatus} and cannot be accepted.`
+          );
+        }
+        if (currentStatus !== 'Assigned' && currentStatus !== 'Pending Assignment') {
+          throw new DeliveryBusinessError(
+            `Order cannot be accepted from its current status (${currentStatus}).`
+          );
+        }
+      } else {
+        if (currentStatus === 'Cancelled') {
+          throw new DeliveryBusinessError('This order has been cancelled.');
+        }
+        if (
+          currentStatus === 'Delivered' ||
+          currentStatus === 'Returned' ||
+          currentStatus === 'Rejected'
+        ) {
+          throw new DeliveryBusinessError(
+            `This order is already ${currentStatus} and cannot be modified.`
+          );
+        }
+        if (currentStatus === nextStatus) {
+          throw new DeliveryBusinessError(`This order is already marked as ${nextStatus}.`);
+        }
+        if (!isAllowedPartnerTransition(currentStatus, nextStatus)) {
+          throw new DeliveryBusinessError(
+            `Cannot change order status from ${currentStatus} to ${nextStatus}.`
+          );
+        }
+      }
+
+      // 4. Build clean Firestore payload (NO undefined fields allowed!)
+      const payload: Record<string, unknown> = {
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      };
+
+      if (nextStatus === 'Accepted') {
+        payload.acceptedAt = serverTimestamp();
+        payload.acceptedByPartnerId = currentUser.uid;
+        payload.acceptedByPartnerCode = partnerCode;
+      }
+      if (nextStatus === 'Rejected') {
+        payload.rejectionReason = rejectionReason;
+      }
+      if (nextStatus === 'Failed') {
+        payload.failureReason = failureReason;
+      }
+      if (nextStatus === 'Returned') {
+        payload.returnReason = returnReason;
+      }
+      if (options?.deliveryProofUrl) {
+        payload.deliveryProofUrl = options.deliveryProofUrl;
+      }
+      if (typeof options?.lat === 'number' && typeof options?.lng === 'number') {
+        payload.lastLat = options.lat;
+        payload.lastLng = options.lng;
+        payload.locationUpdatedAt = serverTimestamp();
+      }
+      if (nextStatus === 'Delivered') {
+        const entered = (options?.otpInput || '').trim();
+        if (!latest.otpVerified && entered !== latest.deliveryOtp) {
+          throw new DeliveryBusinessError(
+            'Invalid customer OTP. Ask the customer for the 6-digit Delivery OTP.'
+          );
+        }
+        payload.otpVerified = true;
+        payload.otpVerifiedAt = serverTimestamp();
+      }
+
+      const rawNote = (
+        rejectionReason ||
+        failureReason ||
+        returnReason ||
+        options?.note ||
+        (nextStatus === 'Accepted'
+          ? `Accepted by ${partnerCode}`
+          : nextStatus === 'Delivered'
+          ? 'OTP verified & handed over'
+          : '')
+      ).trim();
+
+      const nextEntry: DeliveryTimelineEntry = {
+        status: nextStatus,
+        at: nowIso,
+      };
+      if (rawNote) {
+        nextEntry.note = rawNote.slice(0, 300);
+      }
+
+      payload.timeline = [...sanitizeTimeline(latest.timeline), nextEntry].slice(-40);
+
+      tx.update(assignmentRef, payload);
+    });
+
     return { ok: true };
-  } catch {
-    return { ok: false, error: 'Permission denied or invalid status update.' };
+  } catch (err) {
+    if (err instanceof DeliveryBusinessError) {
+      return { ok: false, error: err.message, refreshRequired: true };
+    }
+    const code = (err as { code?: string })?.code || '';
+    const message = err instanceof Error ? err.message : String(err);
+    if (code === 'permission-denied') {
+      return {
+        ok: false,
+        error:
+          'Permission denied by database security rules. Verify your Delivery Partner account is approved and this order is assigned to your Delivery Boy ID.',
+        refreshRequired: true,
+      };
+    }
+    if (code === 'aborted') {
+      return {
+        ok: false,
+        error: 'This order was just updated concurrently. Please refresh and try again.',
+        refreshRequired: true,
+      };
+    }
+    if (code === 'failed-precondition') {
+      return {
+        ok: false,
+        error: 'Order state changed before the update completed. Refreshing your assignments.',
+        refreshRequired: true,
+      };
+    }
+    if (code === 'unavailable' || message.toLowerCase().includes('offline')) {
+      return {
+        ok: false,
+        error: 'Cannot reach the e MART backend. Check your internet connection and retry.',
+      };
+    }
+    if (code === 'invalid-argument') {
+      return {
+        ok: false,
+        error: 'Invalid status update payload rejected by Firestore. Please refresh and retry.',
+      };
+    }
+    return {
+      ok: false,
+      error: `Could not update order status (${code || 'unknown error'}). Please refresh and try again.`,
+    };
   }
 }
 
@@ -674,11 +885,14 @@ export async function reassignDeliveryAssignmentAdmin(
     commissionAmount: newPartner.commissionPerDelivery || assignment.commissionAmount || 40,
     deliveryOtp: otp,
     otpVerified: false,
+    acceptedAt: deleteField(),
+    acceptedByPartnerId: deleteField(),
+    acceptedByPartnerCode: deleteField(),
     rejectionReason: '',
     failureReason: '',
     assignedBy: adminEmail.slice(0, 200),
     timeline: [
-      ...(assignment.timeline || []),
+      ...sanitizeTimeline(assignment.timeline),
       { status: 'Assigned', note: `Reassigned to ${newPartner.fullName}`, at: nowIso },
     ].slice(-40),
     updatedAt: serverTimestamp(),

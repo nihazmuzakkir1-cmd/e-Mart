@@ -1115,6 +1115,7 @@ export function getDeviceLabel(): string {
 export type DeliveryPartnerStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
 
 export type DeliveryAssignmentStatus =
+  | 'Pending Assignment'
   | 'Assigned'
   | 'Accepted'
   | 'Rejected'
@@ -1122,7 +1123,8 @@ export type DeliveryAssignmentStatus =
   | 'Out for Delivery'
   | 'Delivered'
   | 'Failed'
-  | 'Returned';
+  | 'Returned'
+  | 'Cancelled';
 
 export interface DeliveryPartnerProfile {
   uid: string;
@@ -1210,6 +1212,9 @@ export interface DeliveryAssignment {
   deliveryOtp: string;
   otpVerified: boolean;
   otpVerifiedAt?: unknown;
+  acceptedAt?: unknown;
+  acceptedByPartnerId?: string;
+  acceptedByPartnerCode?: string;
   deliveryProofUrl?: string;
   rejectionReason?: string;
   failureReason?: string;

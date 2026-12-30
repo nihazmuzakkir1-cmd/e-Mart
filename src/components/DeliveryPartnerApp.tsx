@@ -95,6 +95,7 @@ export function DeliveryPartnerApp({
 
   // Action feedback
   const [toast, setToast] = useState('');
+  const [actionError, setActionError] = useState('');
   const [loadError, setLoadError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
@@ -250,6 +251,7 @@ export function DeliveryPartnerApp({
   ) => {
     if (!partner) return;
     setBusyId(assignment.id);
+    setActionError('');
     try {
       const res = await updateDeliveryAssignmentStatus(assignment, nextStatus, {
         rejectionReason: nextStatus === 'Rejected' ? reasonInputs[assignment.id] : undefined,
@@ -259,9 +261,15 @@ export function DeliveryPartnerApp({
         deliveryProofUrl: proofPhotos[assignment.id],
       });
       if (!res.ok) {
-        notify(res.error || 'Could not update delivery.');
+        const msg = res.error || 'Could not update delivery.';
+        setActionError(msg);
+        notify(msg);
+        if (res.refreshRequired) {
+          await loadPartnerWorkspace(partner.uid);
+        }
         return;
       }
+      setActionError('');
       notify(`Order ${assignment.trackingNumber} updated to ${nextStatus}`);
       setReasonInputs((p) => ({ ...p, [assignment.id]: '' }));
       setOtpInputs((p) => ({ ...p, [assignment.id]: '' }));
@@ -274,13 +282,22 @@ export function DeliveryPartnerApp({
   const bucketCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     BUCKETS.forEach((b) => {
-      counts[b.id] = assignments.filter((a) => a.status === b.id).length;
+      counts[b.id] = assignments.filter((a) =>
+        b.id === 'Assigned'
+          ? a.status === 'Assigned' || a.status === 'Pending Assignment'
+          : a.status === b.id
+      ).length;
     });
     return counts;
   }, [assignments]);
 
   const visibleAssignments = useMemo(
-    () => assignments.filter((a) => a.status === bucket),
+    () =>
+      assignments.filter((a) =>
+        bucket === 'Assigned'
+          ? a.status === 'Assigned' || a.status === 'Pending Assignment'
+          : a.status === bucket
+      ),
     [assignments, bucket]
   );
 
@@ -549,6 +566,22 @@ export function DeliveryPartnerApp({
           </div>
         )}
 
+        {actionError && (
+          <div className="bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5 flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2 min-w-0">
+              <XCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <p className="text-xs text-red-800 font-medium leading-relaxed">{actionError}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActionError('')}
+              className="text-[11px] font-semibold text-red-700 underline shrink-0 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {/* Live GPS Sharing Bar */}
         <div className="bg-white border border-slate-200 rounded-xl p-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs">
@@ -662,7 +695,7 @@ export function DeliveryPartnerApp({
                       </div>
 
                       {/* Workflow Actions */}
-                      {a.status === 'Assigned' && (
+                      {(a.status === 'Assigned' || a.status === 'Pending Assignment') && (
                         <div className="space-y-2">
                           <input
                             value={reasonInputs[a.id] || ''}
@@ -677,15 +710,15 @@ export function DeliveryPartnerApp({
                               type="button"
                               disabled={busy}
                               onClick={() => void handleTransition(a, 'Accepted')}
-                              className="py-2.5 rounded-lg bg-[#0D9488] text-white text-xs font-bold cursor-pointer"
+                              className="py-2.5 rounded-lg bg-[#0D9488] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
                             >
-                              Accept Order
+                              {busy ? 'Accepting...' : 'Accept Order'}
                             </button>
                             <button
                               type="button"
                               disabled={busy}
                               onClick={() => void handleTransition(a, 'Rejected')}
-                              className="py-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-bold cursor-pointer"
+                              className="py-2.5 rounded-lg bg-red-50 border border-red-200 disabled:opacity-60 text-red-700 text-xs font-bold cursor-pointer"
                             >
                               Reject
                             </button>
@@ -694,14 +727,22 @@ export function DeliveryPartnerApp({
                       )}
 
                       {a.status === 'Accepted' && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleTransition(a, 'Picked Up')}
-                          className="w-full py-2.5 rounded-lg bg-[#0B1F3A] text-white text-xs font-bold cursor-pointer"
-                        >
-                          Confirm Picked Up from Seller / Hub
-                        </button>
+                        <div className="space-y-2">
+                          {Boolean(a.acceptedByPartnerCode || a.acceptedAt) && (
+                            <p className="text-[11px] text-[#0F766E] bg-[#F0FDFA] border border-teal-200 rounded-lg px-2.5 py-1.5 font-medium">
+                              Accepted{a.acceptedByPartnerCode ? ` by ${a.acceptedByPartnerCode}` : ''}
+                              {Boolean(a.acceptedAt) ? ` · ${formatTimestamp(a.acceptedAt)}` : ''}
+                            </p>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleTransition(a, 'Picked Up')}
+                            className="w-full py-2.5 rounded-lg bg-[#0B1F3A] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                          >
+                            Confirm Picked Up from Seller / Hub
+                          </button>
+                        </div>
                       )}
 
                       {a.status === 'Picked Up' && (

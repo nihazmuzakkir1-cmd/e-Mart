@@ -1462,12 +1462,12 @@ service cloud.firestore {
     }
 
     function isValidDeliveryStatus(val) {
-      return val in ['Assigned', 'Accepted', 'Rejected', 'Picked Up', 'Out for Delivery', 'Delivered', 'Failed', 'Returned'];
+      return val in ['Pending Assignment', 'Assigned', 'Accepted', 'Rejected', 'Picked Up', 'Out for Delivery', 'Delivered', 'Failed', 'Returned', 'Cancelled'];
     }
 
     function isValidDeliveryTransition(from, to) {
       return from == to ||
-        (from == 'Assigned' && to in ['Accepted', 'Rejected']) ||
+        (from in ['Assigned', 'Pending Assignment'] && to in ['Accepted', 'Rejected']) ||
         (from == 'Accepted' && to in ['Picked Up', 'Rejected']) ||
         (from == 'Picked Up' && to in ['Out for Delivery', 'Returned']) ||
         (from == 'Out for Delivery' && to in ['Delivered', 'Failed', 'Returned']) ||
@@ -1540,7 +1540,7 @@ service cloud.firestore {
 
     function isValidDeliveryAssignmentDoc(data) {
       return data.keys().hasAll(['assignmentId', 'orderId', 'trackingNumber', 'partnerId', 'partnerCode', 'partnerName', 'status', 'customerName', 'customerPhone', 'shippingAddress', 'city', 'state', 'postalCode', 'pickupSummary', 'itemCount', 'itemsSummary', 'orderTotal', 'paymentMethod', 'commissionAmount', 'deliveryOtp', 'otpVerified', 'assignedBy', 'timeline', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['assignmentId', 'orderId', 'trackingNumber', 'partnerId', 'partnerCode', 'partnerName', 'status', 'customerName', 'customerPhone', 'shippingAddress', 'city', 'state', 'postalCode', 'pickupSummary', 'itemCount', 'itemsSummary', 'orderTotal', 'paymentMethod', 'commissionAmount', 'deliveryOtp', 'otpVerified', 'otpVerifiedAt', 'deliveryProofUrl', 'rejectionReason', 'failureReason', 'returnReason', 'lastLat', 'lastLng', 'locationUpdatedAt', 'assignedBy', 'timeline', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['assignmentId', 'orderId', 'trackingNumber', 'partnerId', 'partnerCode', 'partnerName', 'status', 'customerName', 'customerPhone', 'shippingAddress', 'city', 'state', 'postalCode', 'pickupSummary', 'itemCount', 'itemsSummary', 'orderTotal', 'paymentMethod', 'commissionAmount', 'deliveryOtp', 'otpVerified', 'otpVerifiedAt', 'acceptedAt', 'acceptedByPartnerId', 'acceptedByPartnerCode', 'deliveryProofUrl', 'rejectionReason', 'failureReason', 'returnReason', 'lastLat', 'lastLng', 'locationUpdatedAt', 'assignedBy', 'timeline', 'createdAt', 'updatedAt']) &&
         isValidId(data.assignmentId) &&
         isValidId(data.orderId) &&
         isValidId(data.trackingNumber) &&
@@ -1563,6 +1563,9 @@ service cloud.firestore {
         data.deliveryOtp is string && data.deliveryOtp.size() == 6 &&
         data.otpVerified is bool &&
         (!('otpVerifiedAt' in data) || data.otpVerifiedAt is timestamp) &&
+        (!('acceptedAt' in data) || data.acceptedAt is timestamp) &&
+        (!('acceptedByPartnerId' in data) || isValidId(data.acceptedByPartnerId)) &&
+        (!('acceptedByPartnerCode' in data) || isSafeStr(data.acceptedByPartnerCode, 40)) &&
         (!('deliveryProofUrl' in data) || isSafeStr(data.deliveryProofUrl, 220000)) &&
         (!('rejectionReason' in data) || isSafeStr(data.rejectionReason, 300)) &&
         (!('failureReason' in data) || isSafeStr(data.failureReason, 300)) &&
@@ -1694,12 +1697,35 @@ service cloud.firestore {
             existing().partnerId == request.auth.uid &&
             existing().status != 'Delivered' &&
             existing().status != 'Returned' &&
+            existing().status != 'Rejected' &&
+            existing().status != 'Cancelled' &&
             isValidDeliveryTransition(existing().status, incoming().status) &&
+            (
+              incoming().status != 'Accepted' ||
+              existing().status == 'Accepted' ||
+              (
+                existing().status in ['Assigned', 'Pending Assignment'] &&
+                ('partnerCode' in get(/databases/$(database)/documents/delivery_partners/$(request.auth.uid)).data) &&
+                incoming().acceptedAt == request.time &&
+                incoming().acceptedByPartnerId == request.auth.uid &&
+                incoming().acceptedByPartnerCode == get(/databases/$(database)/documents/delivery_partners/$(request.auth.uid)).data.partnerCode &&
+                (existing().partnerCode.size() == 0 || existing().partnerCode == incoming().acceptedByPartnerCode)
+              )
+            ) &&
+            (
+              existing().status != 'Accepted' ||
+              (
+                (!('acceptedAt' in existing()) || incoming().acceptedAt == existing().acceptedAt) &&
+                (!('acceptedByPartnerId' in existing()) || incoming().acceptedByPartnerId == existing().acceptedByPartnerId) &&
+                (!('acceptedByPartnerCode' in existing()) || incoming().acceptedByPartnerCode == existing().acceptedByPartnerCode)
+              )
+            ) &&
             (incoming().status != 'Delivered' || incoming().otpVerified == true) &&
             (incoming().status != 'Rejected' || ('rejectionReason' in incoming() && incoming().rejectionReason.size() >= 3)) &&
             (incoming().status != 'Failed' || ('failureReason' in incoming() && incoming().failureReason.size() >= 3)) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'otpVerified', 'otpVerifiedAt', 'deliveryProofUrl',
+              'status', 'acceptedAt', 'acceptedByPartnerId', 'acceptedByPartnerCode',
+              'otpVerified', 'otpVerifiedAt', 'deliveryProofUrl',
               'rejectionReason', 'failureReason', 'returnReason',
               'lastLat', 'lastLng', 'locationUpdatedAt', 'timeline', 'updatedAt'
             ]) &&
