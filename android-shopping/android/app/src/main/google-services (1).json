@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "1025198316911",
+    "firebase_url": "https://gen-lang-client-0885046563-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "gen-lang-client-0885046563",
+    "storage_bucket": "gen-lang-client-0885046563.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1025198316911:android:480e9709141929792e1c9a",
+        "android_client_info": {
+          "package_name": "com.emart.shopping"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1025198316911-t5ep1nn42capucodksnti3h0e84cpk38.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.emart.shopping",
+            "certificate_hash": "42c6f0be324f9313f83738340b146b15005a0990"
+          }
+        },
+        {
+          "client_id": "1025198316911-c5ltfeuo4dt8i1uh0qtumdlkghkhj2s5.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAuhd64Wnd7jOgMji1ou8p1etrAU6z06no"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1025198316911-c5ltfeuo4dt8i1uh0qtumdlkghkhj2s5.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
