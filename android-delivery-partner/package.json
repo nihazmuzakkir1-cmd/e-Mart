@@ -1,0 +1,20 @@
+{
+  "name": "emart-delivery-partner-android",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Official Android wrapper package for e MART Delivery Partner (com.emart.deliverypartner)",
+  "scripts": {
+    "sync": "cap sync android",
+    "open": "cap open android",
+    "build:apk": "cd android && ./gradlew assembleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/core": "^6.1.2",
+    "@capacitor/geolocation": "^6.0.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.2",
+    "typescript": "^5.5.0"
+  }
+}

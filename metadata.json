@@ -1,0 +1,6 @@
+{
+  "name": "e MART",
+  "description": "Shop Smart, Live Better — Multi-vendor e-commerce marketplace with guest shopping, UPI & COD checkout, seller portal, and full admin analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

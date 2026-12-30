@@ -1,0 +1,53 @@
+name: Build e MART Delivery Partner APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      emart_base_url:
+        description: 'Hosted e MART HTTPS URL'
+        required: true
+        default: 'https://ais-pre-hktsc2rxgrb66mjkm3wm6s-312689396723.asia-east1.run.app'
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Capacitor & Generate Android Gradle Project
+        working-directory: android-delivery-partner
+        env:
+          EMART_BASE_URL: ${{ github.event.inputs.emart_base_url }}
+        run: |
+          mkdir -p www
+          echo '<!doctype html><html><body style="background:#0B1F3A;color:#fff;font-family:sans-serif;text-align:center;padding:40px">Loading e MART Delivery Partner...</body></html>' > www/index.html
+          npm install
+          npx cap add android || true
+          npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: android-delivery-partner/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: e-mart-delivery-partner-apk
+          path: android-delivery-partner/android/app/build/outputs/apk/debug/app-debug.apk
