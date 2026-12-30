@@ -18,13 +18,13 @@ Loading a remote Google AI Studio preview URL (`ais-pre-*` / `ais-dev-*`) inside
 - `/.github/workflows/build-delivery-apk.yml` — Automated GitHub Actions builder (verifies zero preview URLs in bundle, builds debug + release APKs, signs release APK when keystore secrets are set, generates SHA-256 checksums)
 
 ## Optional Release Signing Secrets (GitHub Repo Settings → Secrets and variables → Actions)
-To output a **signed release APK** (`emart-delivery-partner-release.apk`), add:
+To output a **signed release APK** (`e-mart-delivery-partner.apk`), add:
 - `ANDROID_KEYSTORE_BASE64` — Base64-encoded `.jks` / `.keystore` file
 - `ANDROID_KEYSTORE_PASSWORD` — Keystore password
 - `ANDROID_KEY_ALIAS` — Signing key alias
 - `ANDROID_KEY_PASSWORD` — Signing key password
 
-Without these secrets, the workflow still builds `emart-delivery-partner-release-unsigned.apk` and `emart-delivery-partner-debug.apk`.
+Without these secrets, the workflow still builds `e-mart-delivery-partner.apk` (unsigned) and `e-mart-delivery-partner-debug.apk` (installable for testing) along with `SHA256SUMS.txt` and `e-mart-delivery-partner.apk.sha256`.
 
 ## How to Build the APK (Existing e MART GitHub Repo)
 1. Push this repository to your existing **e MART** GitHub repository.
