@@ -1,0 +1,291 @@
+name: Build e MART Shopping APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      production_url:
+        description: 'Optional permanent custom HTTPS domain (leave blank to bundle e MART directly inside the APK). Never enter ais-pre-* or ais-dev-* URLs.'
+        required: false
+        type: string
+        default: ''
+  push:
+    branches:
+      - main
+    paths:
+      - 'android-shopping/**'
+      - 'index.html'
+      - 'src/**'
+      - 'public/**'
+      - 'package.json'
+      - 'vite.shopping.config.ts'
+      - 'scripts/build-shopping-bundle.mjs'
+      - '.github/workflows/build-shopping-apk.yml'
+
+env:
+  ANDROID_COMPILE_SDK: '34'
+  ANDROID_BUILD_TOOLS: '34.0.0'
+  CMDLINE_TOOLS_ZIP: 'commandlinetools-linux-11076708_latest.zip'
+
+jobs:
+  build-shopping-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Validate Production URL (Block Preview URLs)
+        shell: bash
+        env:
+          PROD_URL: ${{ github.event.inputs.production_url || '' }}
+        run: |
+          set -euo pipefail
+          if [ -n "${PROD_URL}" ]; then
+            case "${PROD_URL}" in
+              https://*) ;;
+              *)
+                echo "ERROR: production_url must start with https://"
+                exit 1
+                ;;
+            esac
+            if echo "${PROD_URL}" | grep -qE 'ais-pre-|ais-dev-'; then
+              echo "ERROR: Temporary Google AI Studio preview URLs are not allowed inside the production APK!"
+              exit 1
+            fi
+            echo "Using permanent production HTTPS URL: ${PROD_URL}"
+          else
+            echo "Bundling the exact existing e MART website directly inside the APK (https://localhost, zero preview URLs)."
+          fi
+
+      - name: Build e MART Shopping Web Bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -v
+          npm -v
+          test -f package.json
+          test -f index.html
+          test -f firebase-applet-config.json
+          npm install --no-audit --no-fund
+          npm run build:shopping-apk
+          test -f android-shopping/www/index.html
+          test -d android-shopping/www/assets
+          if grep -rnIE 'ais-pre-|ais-dev-' android-shopping/www/; then
+            echo "ERROR: Temporary AI Studio preview URL found in Shopping APK bundle!"
+            exit 1
+          fi
+          echo "Verified self-contained e MART Shopping bundle:"
+          ls -la android-shopping/www/
+
+      - name: Configure Preinstalled Android SDK (Read-Only Safe)
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -n "${ANDROID_HOME:-}" ] && [ -d "${ANDROID_HOME}" ]; then
+            SDK_ROOT="${ANDROID_HOME}"
+          elif [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -d "${ANDROID_SDK_ROOT}" ]; then
+            SDK_ROOT="${ANDROID_SDK_ROOT}"
+          elif [ -d "/usr/local/lib/android/sdk" ]; then
+            SDK_ROOT="/usr/local/lib/android/sdk"
+          else
+            SDK_ROOT="${HOME}/android-sdk"
+            mkdir -p "${SDK_ROOT}"
+          fi
+
+          # Never run chmod inside /usr/local/lib/android/sdk
+          SDKMANAGER_BIN="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -f "${SDKMANAGER_BIN}" ]; then
+            EXISTING_SM="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+            if [ -n "${EXISTING_SM}" ]; then
+              SDKMANAGER_BIN="${EXISTING_SM}"
+            else
+              echo "Preinstalled sdkmanager not found; installing into writable ${HOME}/android-sdk ..."
+              SDK_ROOT="${HOME}/android-sdk"
+              TMP_DIR="$(mktemp -d)"
+              curl -fsSL "https://dl.google.com/android/repository/${CMDLINE_TOOLS_ZIP}" -o "${TMP_DIR}/cmdline-tools.zip"
+              unzip -q "${TMP_DIR}/cmdline-tools.zip" -d "${TMP_DIR}"
+              mkdir -p "${SDK_ROOT}/cmdline-tools"
+              rm -rf "${SDK_ROOT}/cmdline-tools/latest"
+              mv "${TMP_DIR}/cmdline-tools" "${SDK_ROOT}/cmdline-tools/latest"
+              rm -rf "${TMP_DIR}"
+              SDKMANAGER_BIN="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+              chmod +x "${SDKMANAGER_BIN}"
+            fi
+          fi
+
+          if [ ! -f "${SDKMANAGER_BIN}" ] || [ ! -x "${SDKMANAGER_BIN}" ]; then
+            echo "ERROR: sdkmanager not found or not executable at ${SDKMANAGER_BIN}"
+            exit 1
+          fi
+          echo "Using sdkmanager: ${SDKMANAGER_BIN}"
+
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "JAVA_HOME=${JAVA_HOME}" >> "${GITHUB_ENV}"
+          echo "$(dirname "${SDKMANAGER_BIN}")" >> "${GITHUB_PATH}"
+          echo "${SDK_ROOT}/platform-tools" >> "${GITHUB_PATH}"
+
+          MISSING_PKGS=()
+          [ -d "${SDK_ROOT}/platform-tools" ] || MISSING_PKGS+=("platform-tools")
+          [ -d "${SDK_ROOT}/platforms/android-${ANDROID_COMPILE_SDK}" ] || MISSING_PKGS+=("platforms;android-${ANDROID_COMPILE_SDK}")
+          [ -d "${SDK_ROOT}/build-tools/${ANDROID_BUILD_TOOLS}" ] || MISSING_PKGS+=("build-tools;${ANDROID_BUILD_TOOLS}")
+
+          if [ ! -f "${SDK_ROOT}/licenses/android-sdk-license" ] || [ ${#MISSING_PKGS[@]} -gt 0 ]; then
+            set +o pipefail
+            yes | "${SDKMANAGER_BIN}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null || true
+            set -o pipefail
+          fi
+
+          if [ ${#MISSING_PKGS[@]} -gt 0 ]; then
+            "${SDKMANAGER_BIN}" --sdk_root="${SDK_ROOT}" "${MISSING_PKGS[@]}"
+          else
+            echo "All required Android SDK components are already installed."
+          fi
+
+      - name: Verify Java & Android SDK Paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          java -version
+          echo "ANDROID_HOME=${ANDROID_HOME}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT}"
+          test -d "${ANDROID_HOME}/platform-tools"
+          test -d "${ANDROID_HOME}/platforms/android-${ANDROID_COMPILE_SDK}"
+          test -d "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}"
+
+      - name: Scaffold Capacitor 6 Android Project & Sync e MART App
+        working-directory: android-shopping
+        shell: bash
+        env:
+          EMART_PRODUCTION_URL: ${{ github.event.inputs.production_url || '' }}
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund
+
+          rm -rf /tmp/emart-shopping-overlay
+          mkdir -p /tmp/emart-shopping-overlay
+          cp android/app/src/main/AndroidManifest.xml /tmp/emart-shopping-overlay/AndroidManifest.xml
+          cp android/app/src/main/java/com/emart/shopping/MainActivity.java /tmp/emart-shopping-overlay/MainActivity.java
+          cp android/app/src/main/res/values/strings.xml /tmp/emart-shopping-overlay/strings.xml
+
+          rm -rf android
+          npx cap add android
+
+          cp /tmp/emart-shopping-overlay/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          mkdir -p android/app/src/main/java/com/emart/shopping
+          cp /tmp/emart-shopping-overlay/MainActivity.java android/app/src/main/java/com/emart/shopping/MainActivity.java
+          cp /tmp/emart-shopping-overlay/strings.xml android/app/src/main/res/values/strings.xml
+
+          echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
+          grep -q '^org.gradle.jvmargs=' android/gradle.properties || echo 'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8' >> android/gradle.properties
+          grep -q '^android.useAndroidX=' android/gradle.properties || echo 'android.useAndroidX=true' >> android/gradle.properties
+
+          npx cap sync android
+
+      - name: Compile e MART Shopping APKs (Release & Debug)
+        working-directory: android-shopping/android
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew clean assembleDebug assembleRelease --no-daemon --stacktrace
+
+          echo "=== Inspecting actual Gradle APK output directory ==="
+          if [ ! -d app/build/outputs ]; then
+            echo "ERROR: app/build/outputs directory was not created by Gradle!"
+            exit 1
+          fi
+          find app/build/outputs -type f -name '*.apk' -exec ls -lh {} + || true
+
+          RELEASE_APK="$(find app/build/outputs -type f -path '*/release/*.apk' | head -n 1 || true)"
+          DEBUG_APK="$(find app/build/outputs -type f -path '*/debug/*.apk' | head -n 1 || true)"
+
+          if [ -z "${RELEASE_APK}" ] && [ -z "${DEBUG_APK}" ]; then
+            echo "ERROR: No APK files were generated by Gradle under app/build/outputs!"
+            exit 1
+          fi
+
+          ARTIFACTS_DIR="${GITHUB_WORKSPACE}/android-shopping/release-artifacts"
+          rm -rf "${ARTIFACTS_DIR}"
+          mkdir -p "${ARTIFACTS_DIR}"
+
+          if [ -n "${DEBUG_APK}" ] && [ -s "${DEBUG_APK}" ]; then
+            echo "Found debug APK: ${DEBUG_APK}"
+            cp "${DEBUG_APK}" "${ARTIFACTS_DIR}/e-mart-shopping-debug.apk"
+          else
+            echo "WARN: No non-empty debug APK found."
+          fi
+
+          if [ -n "${RELEASE_APK}" ] && [ -s "${RELEASE_APK}" ]; then
+            echo "Found release APK: ${RELEASE_APK}"
+            TARGET_RELEASE="${ARTIFACTS_DIR}/e-mart-shopping.apk"
+            if [ -n "${ANDROID_KEYSTORE_BASE64}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD}" ] && [ -n "${ANDROID_KEY_ALIAS}" ] && [ -n "${ANDROID_KEY_PASSWORD}" ]; then
+              echo "Signing release APK with configured GitHub keystore secrets..."
+              echo "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > /tmp/emart-shopping-release.jks
+              APKSIGNER="${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner"
+              ZIPALIGN="${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/zipalign"
+              "${ZIPALIGN}" -f -p 4 "${RELEASE_APK}" /tmp/emart-shopping-aligned.apk
+              "${APKSIGNER}" sign \
+                --ks /tmp/emart-shopping-release.jks \
+                --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
+                --ks-key-alias "${ANDROID_KEY_ALIAS}" \
+                --key-pass "pass:${ANDROID_KEY_PASSWORD}" \
+                --out "${TARGET_RELEASE}" \
+                /tmp/emart-shopping-aligned.apk
+              "${APKSIGNER}" verify "${TARGET_RELEASE}"
+              rm -f /tmp/emart-shopping-release.jks /tmp/emart-shopping-aligned.apk
+              echo "Signed release APK verified: ${TARGET_RELEASE}"
+            else
+              echo "NOTE: Release keystore secrets not set; copying unsigned release APK as e-mart-shopping.apk."
+              echo "NOTE: Install e-mart-shopping-debug.apk for direct device testing, or add keystore secrets to produce an installable signed release APK."
+              cp "${RELEASE_APK}" "${TARGET_RELEASE}"
+            fi
+          else
+            echo "ERROR: Expected release APK was not generated or is empty!"
+            exit 1
+          fi
+
+          echo "=== Verifying artifact files and SHA-256 checksums ==="
+          cd "${ARTIFACTS_DIR}"
+          test -f e-mart-shopping.apk
+          test -s e-mart-shopping.apk
+
+          APK_COUNT="$(find . -maxdepth 1 -type f -name '*.apk' -size +0c | wc -l | tr -d ' ')"
+          if [ "${APK_COUNT}" -lt 1 ]; then
+            echo "ERROR: No non-empty APK files found in ${ARTIFACTS_DIR}!"
+            exit 1
+          fi
+
+          sha256sum *.apk > SHA256SUMS.txt
+          sha256sum e-mart-shopping.apk > e-mart-shopping.apk.sha256
+          test -s SHA256SUMS.txt
+          test -s e-mart-shopping.apk.sha256
+
+          echo "Release artifact directory: ${ARTIFACTS_DIR}"
+          ls -lh "${ARTIFACTS_DIR}"
+          echo "SHA-256 checksums:"
+          cat SHA256SUMS.txt
+
+      - name: Upload e MART Shopping APK Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: e-mart-shopping-apk
+          path: android-shopping/release-artifacts/*
+          if-no-files-found: error
+          retention-days: 30

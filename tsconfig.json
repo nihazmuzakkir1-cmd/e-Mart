@@ -24,5 +24,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist", "android-delivery-partner"]
+  "exclude": ["dist", "android-delivery-partner", "android-shopping"]
 }
