@@ -2,16 +2,17 @@ name: Build e MART Delivery Partner APK
 
 on:
   workflow_dispatch:
-    inputs:
-      emart_base_url:
-        description: 'Hosted e MART HTTPS URL (without trailing slash)'
-        required: true
-        default: 'https://ais-pre-hktsc2rxgrb66mjkm3wm6s-312689396723.asia-east1.run.app'
   push:
     branches:
       - main
     paths:
       - 'android-delivery-partner/**'
+      - 'delivery-partner.html'
+      - 'src/deliveryMain.tsx'
+      - 'src/components/DeliveryPartnerApp.tsx'
+      - 'src/lib/deliveryService.ts'
+      - 'vite.delivery.config.ts'
+      - 'scripts/build-delivery-bundle.mjs'
       - '.github/workflows/build-delivery-apk.yml'
 
 env:
@@ -32,18 +33,30 @@ jobs:
           node-version: '20'
 
       - name: Setup JDK 17 (Temurin)
-        id: setup-java
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Configure and Install Android SDK
+      - name: Build Standalone Delivery Partner Web Bundle (No Preview URLs)
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund
+          npm run build:delivery-apk
+          test -f android-delivery-partner/www/index.html
+          if grep -rnE 'ais-pre-|ais-dev-' android-delivery-partner/www/; then
+            echo "ERROR: Temporary AI Studio preview URL found in APK bundle!"
+            exit 1
+          fi
+          echo "Verified self-contained APK bundle:"
+          ls -la android-delivery-partner/www/
+
+      - name: Configure Preinstalled Android SDK (Read-Only Safe)
         shell: bash
         run: |
           set -euo pipefail
 
-          # Choose an existing writable SDK root on ubuntu-latest or fall back to $HOME/android-sdk
           if [ -n "${ANDROID_HOME:-}" ] && [ -d "${ANDROID_HOME}" ]; then
             SDK_ROOT="${ANDROID_HOME}"
           elif [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -d "${ANDROID_SDK_ROOT}" ]; then
@@ -55,14 +68,14 @@ jobs:
             mkdir -p "${SDK_ROOT}"
           fi
 
-          # Ensure official Android cmdline-tools are available WITHOUT modifying permissions in /usr/local/lib/android/sdk
+          # Never run chmod inside /usr/local/lib/android/sdk
           SDKMANAGER_BIN="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -f "${SDKMANAGER_BIN}" ]; then
             EXISTING_SM="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
             if [ -n "${EXISTING_SM}" ]; then
               SDKMANAGER_BIN="${EXISTING_SM}"
             else
-              echo "Preinstalled sdkmanager not found; installing command-line tools into writable ${HOME}/android-sdk ..."
+              echo "Preinstalled sdkmanager not found; installing into writable ${HOME}/android-sdk ..."
               SDK_ROOT="${HOME}/android-sdk"
               TMP_DIR="$(mktemp -d)"
               curl -fsSL "https://dl.google.com/android/repository/${CMDLINE_TOOLS_ZIP}" -o "${TMP_DIR}/cmdline-tools.zip"
@@ -76,21 +89,18 @@ jobs:
             fi
           fi
 
-          # Verify sdkmanager exists and is executable without modifying its permissions
           if [ ! -f "${SDKMANAGER_BIN}" ] || [ ! -x "${SDKMANAGER_BIN}" ]; then
             echo "ERROR: sdkmanager not found or not executable at ${SDKMANAGER_BIN}"
             exit 1
           fi
           echo "Using sdkmanager: ${SDKMANAGER_BIN}"
 
-          # Persist ANDROID_HOME, ANDROID_SDK_ROOT, JAVA_HOME, and PATH for all subsequent steps
           echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
           echo "JAVA_HOME=${JAVA_HOME}" >> "${GITHUB_ENV}"
           echo "$(dirname "${SDKMANAGER_BIN}")" >> "${GITHUB_PATH}"
           echo "${SDK_ROOT}/platform-tools" >> "${GITHUB_PATH}"
 
-          # Install ONLY missing SDK components using the existing sdkmanager
           MISSING_PKGS=()
           [ -d "${SDK_ROOT}/platform-tools" ] || MISSING_PKGS+=("platform-tools")
           [ -d "${SDK_ROOT}/platforms/android-${ANDROID_COMPILE_SDK}" ] || MISSING_PKGS+=("platforms;android-${ANDROID_COMPILE_SDK}")
@@ -103,44 +113,29 @@ jobs:
           fi
 
           if [ ${#MISSING_PKGS[@]} -gt 0 ]; then
-            echo "Installing missing SDK components: ${MISSING_PKGS[*]}"
             "${SDKMANAGER_BIN}" --sdk_root="${SDK_ROOT}" "${MISSING_PKGS[@]}"
           else
             echo "All required Android SDK components are already installed."
           fi
 
-      - name: Verify Java & Android SDK Environment
+      - name: Verify Java & Android SDK Paths
         shell: bash
         run: |
           set -euo pipefail
-          echo "=== Java ==="
           java -version
-          echo "JAVA_HOME=${JAVA_HOME}"
-
-          echo "=== Android SDK ==="
           echo "ANDROID_HOME=${ANDROID_HOME}"
           echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT}"
-
-          test -d "${ANDROID_HOME}"
           test -d "${ANDROID_HOME}/platform-tools"
           test -d "${ANDROID_HOME}/platforms/android-${ANDROID_COMPILE_SDK}"
           test -d "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}"
-          test -f "${ANDROID_HOME}/licenses/android-sdk-license"
 
-          ls -la "${ANDROID_HOME}/platforms"
-          ls -la "${ANDROID_HOME}/build-tools"
-          echo "Android SDK verification passed."
-
-      - name: Install Dependencies & Scaffold Capacitor 6 Android Project
+      - name: Scaffold Capacitor 6 Android Project & Sync Bundled App
         working-directory: android-delivery-partner
         shell: bash
-        env:
-          EMART_BASE_URL: ${{ github.event.inputs.emart_base_url || 'https://ais-pre-hktsc2rxgrb66mjkm3wm6s-312689396723.asia-east1.run.app' }}
         run: |
           set -euo pipefail
           npm install --no-audit --no-fund
 
-          # Back up hardened app files before generating clean Capacitor 6 Gradle scaffold
           rm -rf /tmp/emart-android-overlay
           mkdir -p /tmp/emart-android-overlay
           cp android/app/src/main/AndroidManifest.xml /tmp/emart-android-overlay/AndroidManifest.xml
@@ -150,55 +145,63 @@ jobs:
           rm -rf android
           npx cap add android
 
-          # Restore custom manifest, MainActivity, and strings.xml
           cp /tmp/emart-android-overlay/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           mkdir -p android/app/src/main/java/com/emart/deliverypartner
           cp /tmp/emart-android-overlay/MainActivity.java android/app/src/main/java/com/emart/deliverypartner/MainActivity.java
           cp /tmp/emart-android-overlay/strings.xml android/app/src/main/res/values/strings.xml
 
-          # Pin sdk.dir explicitly in local.properties and verify Capacitor 6 SDK levels
           echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
-          echo "=== android/local.properties ==="
-          cat android/local.properties
-
-          if [ -f android/variables.gradle ]; then
-            echo "=== android/variables.gradle ==="
-            cat android/variables.gradle
-          fi
-
-          # Ensure JDK 17 compatibility in Gradle properties
           grep -q '^org.gradle.jvmargs=' android/gradle.properties || echo 'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8' >> android/gradle.properties
           grep -q '^android.useAndroidX=' android/gradle.properties || echo 'android.useAndroidX=true' >> android/gradle.properties
-          grep -q '^android.enableJetifier=' android/gradle.properties || echo 'android.enableJetifier=true' >> android/gradle.properties
 
-          # Sync web assets and plugins (uses @capacitor/geolocation)
           npx cap sync android
 
-      - name: Compile Android APK (Debug)
+      - name: Compile Android APKs (Release & Debug)
         working-directory: android-delivery-partner/android
         shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew --version
-          ./gradlew clean assembleDebug --no-daemon --stacktrace
+          ./gradlew clean assembleDebug assembleRelease --no-daemon --stacktrace
 
-      - name: Generate SHA-256 Checksum
-        working-directory: android-delivery-partner/android/app/build/outputs/apk/debug
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -f app-debug.apk
-          sha256sum app-debug.apk > app-debug.apk.sha256
-          cat app-debug.apk.sha256
-          ls -lh app-debug.apk
+          mkdir -p ../../release-artifacts
+          cp app/build/outputs/apk/debug/app-debug.apk ../../release-artifacts/emart-delivery-partner-debug.apk
 
-      - name: Upload e MART Delivery Partner APK Artifact
+          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD}" ] && [ -n "${ANDROID_KEY_ALIAS}" ] && [ -n "${ANDROID_KEY_PASSWORD}" ] && [ -f "${UNSIGNED_APK}" ]; then
+            echo "Signing release APK with configured GitHub keystore secret..."
+            echo "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > /tmp/emart-release.jks
+            APKSIGNER="${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner"
+            ZIPALIGN="${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/zipalign"
+            "${ZIPALIGN}" -f -p 4 "${UNSIGNED_APK}" /tmp/aligned.apk
+            "${APKSIGNER}" sign \
+              --ks /tmp/emart-release.jks \
+              --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
+              --ks-key-alias "${ANDROID_KEY_ALIAS}" \
+              --key-pass "pass:${ANDROID_KEY_PASSWORD}" \
+              --out ../../release-artifacts/emart-delivery-partner-release.apk \
+              /tmp/aligned.apk
+            "${APKSIGNER}" verify ../../release-artifacts/emart-delivery-partner-release.apk
+            rm -f /tmp/emart-release.jks /tmp/aligned.apk
+          else
+            echo "NOTE: Release keystore secrets not set; uploading unsigned release APK and installable debug APK."
+            [ -f "${UNSIGNED_APK}" ] && cp "${UNSIGNED_APK}" ../../release-artifacts/emart-delivery-partner-release-unsigned.apk || true
+          fi
+
+          cd ../../release-artifacts
+          sha256sum *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -lh
+
+      - name: Upload e MART Delivery Partner APK Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: e-mart-delivery-partner-apk
-          path: |
-            android-delivery-partner/android/app/build/outputs/apk/debug/app-debug.apk
-            android-delivery-partner/android/app/build/outputs/apk/debug/app-debug.apk.sha256
+          path: android-delivery-partner/release-artifacts/*
           if-no-files-found: error
           retention-days: 30

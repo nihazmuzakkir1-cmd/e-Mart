@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   Smartphone,
   Wallet,
+  WifiOff,
   XCircle,
 } from 'lucide-react';
 import {
@@ -94,6 +95,7 @@ export function DeliveryPartnerApp({
 
   // Action feedback
   const [toast, setToast] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
   const [reasonInputs, setReasonInputs] = useState<Record<string, string>>({});
@@ -108,6 +110,7 @@ export function DeliveryPartnerApp({
 
   const loadPartnerWorkspace = useCallback(async (uid: string) => {
     setChecking(true);
+    setLoadError('');
     try {
       const prof = await fetchDeliveryPartnerProfile(uid);
       if (!prof || prof.status !== 'approved') {
@@ -129,6 +132,8 @@ export function DeliveryPartnerApp({
       setPayouts(pays);
       setSessions(sess);
       setRelease(rel);
+    } catch {
+      setLoadError('Could not reach the e MART backend. Check your internet connection and retry.');
     } finally {
       setChecking(false);
     }
@@ -301,6 +306,39 @@ export function DeliveryPartnerApp({
           referrerPolicy="no-referrer"
         />
         <p className="text-sm text-white/75">Loading e MART Delivery Partner...</p>
+      </div>
+    );
+  }
+
+  if (loadError && user && !partner) {
+    return (
+      <div className="min-h-screen bg-[#0B1F3A] flex flex-col items-center justify-center px-4 py-10">
+        <div className="w-full max-w-sm bg-white rounded-2xl p-6 shadow-2xl text-center space-y-4">
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center">
+            <WifiOff className="w-6 h-6 text-amber-600" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="font-display text-lg font-bold text-[#0B1F3A]">Connection Unavailable</h1>
+            <p className="text-xs text-slate-600 leading-relaxed">{loadError}</p>
+          </div>
+          <div className="space-y-2 pt-1">
+            <button
+              type="button"
+              onClick={() => void loadPartnerWorkspace(user.uid)}
+              className="w-full py-2.5 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white font-display font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Retry Connection
+            </button>
+            <button
+              type="button"
+              onClick={() => void signOut(auth)}
+              className="w-full py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -494,6 +532,23 @@ export function DeliveryPartnerApp({
       </header>
 
       <main className="max-w-2xl mx-auto px-4 py-4 space-y-4">
+        {loadError && (
+          <div className="bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <WifiOff className="w-4 h-4 text-amber-600 shrink-0" />
+              <p className="text-xs text-amber-900 font-medium">{loadError}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadPartnerWorkspace(partner.uid)}
+              className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              Retry
+            </button>
+          </div>
+        )}
+
         {/* Live GPS Sharing Bar */}
         <div className="bg-white border border-slate-200 rounded-xl p-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs">
