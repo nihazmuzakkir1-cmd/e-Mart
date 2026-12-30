@@ -55,15 +55,15 @@ jobs:
             mkdir -p "${SDK_ROOT}"
           fi
 
-          # Ensure official Android cmdline-tools are installed under cmdline-tools/latest
+          # Ensure official Android cmdline-tools are available WITHOUT modifying permissions in /usr/local/lib/android/sdk
           SDKMANAGER_BIN="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "${SDKMANAGER_BIN}" ]; then
-            # Check if another cmdline-tools version exists on the runner
+          if [ ! -f "${SDKMANAGER_BIN}" ]; then
             EXISTING_SM="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
             if [ -n "${EXISTING_SM}" ]; then
               SDKMANAGER_BIN="${EXISTING_SM}"
             else
-              echo "Installing Android command-line tools into ${SDK_ROOT}/cmdline-tools/latest ..."
+              echo "Preinstalled sdkmanager not found; installing command-line tools into writable ${HOME}/android-sdk ..."
+              SDK_ROOT="${HOME}/android-sdk"
               TMP_DIR="$(mktemp -d)"
               curl -fsSL "https://dl.google.com/android/repository/${CMDLINE_TOOLS_ZIP}" -o "${TMP_DIR}/cmdline-tools.zip"
               unzip -q "${TMP_DIR}/cmdline-tools.zip" -d "${TMP_DIR}"
@@ -72,29 +72,42 @@ jobs:
               mv "${TMP_DIR}/cmdline-tools" "${SDK_ROOT}/cmdline-tools/latest"
               rm -rf "${TMP_DIR}"
               SDKMANAGER_BIN="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+              chmod +x "${SDKMANAGER_BIN}"
             fi
           fi
 
-          chmod +x "${SDKMANAGER_BIN}"
+          # Verify sdkmanager exists and is executable without modifying its permissions
+          if [ ! -f "${SDKMANAGER_BIN}" ] || [ ! -x "${SDKMANAGER_BIN}" ]; then
+            echo "ERROR: sdkmanager not found or not executable at ${SDKMANAGER_BIN}"
+            exit 1
+          fi
+          echo "Using sdkmanager: ${SDKMANAGER_BIN}"
 
           # Persist ANDROID_HOME, ANDROID_SDK_ROOT, JAVA_HOME, and PATH for all subsequent steps
           echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
           echo "JAVA_HOME=${JAVA_HOME}" >> "${GITHUB_ENV}"
-          echo "${SDK_ROOT}/cmdline-tools/latest/bin" >> "${GITHUB_PATH}"
           echo "$(dirname "${SDKMANAGER_BIN}")" >> "${GITHUB_PATH}"
           echo "${SDK_ROOT}/platform-tools" >> "${GITHUB_PATH}"
 
-          # Accept all Android SDK licenses automatically
-          set +o pipefail
-          yes | "${SDKMANAGER_BIN}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null
-          set -o pipefail
+          # Install ONLY missing SDK components using the existing sdkmanager
+          MISSING_PKGS=()
+          [ -d "${SDK_ROOT}/platform-tools" ] || MISSING_PKGS+=("platform-tools")
+          [ -d "${SDK_ROOT}/platforms/android-${ANDROID_COMPILE_SDK}" ] || MISSING_PKGS+=("platforms;android-${ANDROID_COMPILE_SDK}")
+          [ -d "${SDK_ROOT}/build-tools/${ANDROID_BUILD_TOOLS}" ] || MISSING_PKGS+=("build-tools;${ANDROID_BUILD_TOOLS}")
 
-          # Install exact platform-tools, Android API 34 platform, and build-tools 34.0.0 for Capacitor 6
-          "${SDKMANAGER_BIN}" --sdk_root="${SDK_ROOT}" \
-            "platform-tools" \
-            "platforms;android-${ANDROID_COMPILE_SDK}" \
-            "build-tools;${ANDROID_BUILD_TOOLS}"
+          if [ ! -f "${SDK_ROOT}/licenses/android-sdk-license" ] || [ ${#MISSING_PKGS[@]} -gt 0 ]; then
+            set +o pipefail
+            yes | "${SDKMANAGER_BIN}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null || true
+            set -o pipefail
+          fi
+
+          if [ ${#MISSING_PKGS[@]} -gt 0 ]; then
+            echo "Installing missing SDK components: ${MISSING_PKGS[*]}"
+            "${SDKMANAGER_BIN}" --sdk_root="${SDK_ROOT}" "${MISSING_PKGS[@]}"
+          else
+            echo "All required Android SDK components are already installed."
+          fi
 
       - name: Verify Java & Android SDK Environment
         shell: bash
