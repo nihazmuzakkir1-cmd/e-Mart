@@ -174,10 +174,12 @@ jobs:
           npm install --no-audit --no-fund
 
           rm -rf /tmp/emart-shopping-overlay
-          mkdir -p /tmp/emart-shopping-overlay
+          mkdir -p /tmp/emart-shopping-overlay/res
           cp android/app/src/main/AndroidManifest.xml /tmp/emart-shopping-overlay/AndroidManifest.xml
           cp android/app/src/main/java/com/emart/shopping/MainActivity.java /tmp/emart-shopping-overlay/MainActivity.java
           cp android/app/src/main/res/values/strings.xml /tmp/emart-shopping-overlay/strings.xml
+          cp android/app/src/main/res/values/ic_launcher_background.xml /tmp/emart-shopping-overlay/ic_launcher_background.xml
+          cp -r android/app/src/main/res/mipmap-* /tmp/emart-shopping-overlay/res/
 
           rm -rf android
           npx cap add android
@@ -186,6 +188,12 @@ jobs:
           mkdir -p android/app/src/main/java/com/emart/shopping
           cp /tmp/emart-shopping-overlay/MainActivity.java android/app/src/main/java/com/emart/shopping/MainActivity.java
           cp /tmp/emart-shopping-overlay/strings.xml android/app/src/main/res/values/strings.xml
+          cp /tmp/emart-shopping-overlay/ic_launcher_background.xml android/app/src/main/res/values/ic_launcher_background.xml
+          rm -rf android/app/src/main/res/mipmap-*
+          cp -r /tmp/emart-shopping-overlay/res/mipmap-* android/app/src/main/res/
+          test -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png
+          test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_background.png
 
           echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
           grep -q '^org.gradle.jvmargs=' android/gradle.properties || echo 'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8' >> android/gradle.properties
