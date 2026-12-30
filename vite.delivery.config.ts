@@ -1,7 +1,10 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import path from 'path';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
+
+const configDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   base: './',
@@ -9,14 +12,14 @@ export default defineConfig({
   resolve: {
     dedupe: ['react', 'react-dom'],
     alias: {
-      '@': path.resolve(__dirname, '.'),
+      '@': path.resolve(configDir, '.'),
     },
   },
   build: {
     outDir: 'android-delivery-partner/www',
     emptyOutDir: true,
     rollupOptions: {
-      input: path.resolve(__dirname, 'delivery-partner.html'),
+      input: path.resolve(configDir, 'delivery-partner.html'),
     },
   },
 });

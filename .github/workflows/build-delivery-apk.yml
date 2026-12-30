@@ -27,10 +27,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup JDK 17 (Temurin)
         uses: actions/setup-java@v4
@@ -42,10 +42,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          node -v
+          npm -v
+          test -f package.json
+          test -f delivery-partner.html
+          test -f firebase-applet-config.json
           npm install --no-audit --no-fund
           npm run build:delivery-apk
           test -f android-delivery-partner/www/index.html
-          if grep -rnE 'ais-pre-|ais-dev-' android-delivery-partner/www/; then
+          test -d android-delivery-partner/www/assets
+          if grep -rnIE 'ais-pre-|ais-dev-' android-delivery-partner/www/; then
             echo "ERROR: Temporary AI Studio preview URL found in APK bundle!"
             exit 1
           fi
