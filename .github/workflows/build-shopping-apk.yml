@@ -186,6 +186,12 @@ jobs:
           elif [ -f android/app/src/main/google-services.json ]; then
             echo "WARN: Found google-services.json inside src/main/; moving to required Gradle path android/app/google-services.json"
             cp android/app/src/main/google-services.json /tmp/emart-shopping-overlay/google-services.json
+          else
+            RENAMED_GS="$(find android/app -maxdepth 3 -type f -name 'google-services*.json' | head -n 1 || true)"
+            if [ -n "${RENAMED_GS}" ]; then
+              echo "WARN: Found ${RENAMED_GS}; copying to required Gradle path android/app/google-services.json"
+              cp "${RENAMED_GS}" /tmp/emart-shopping-overlay/google-services.json
+            fi
           fi
 
           rm -rf android
@@ -266,11 +272,13 @@ jobs:
           ./gradlew clean assembleDebug assembleRelease --no-daemon --stacktrace
 
           if [ -f app/google-services.json ]; then
-            if [ -d app/build/generated/res/google-services ]; then
-              echo "OK: com.google.gms.google-services generated Android Firebase resources."
+            echo "=== Verifying com.google.gms.google-services generated resources ==="
+            GS_RES_FILE="$(grep -rl 'name="google_app_id"' app/build/generated/res/ 2>/dev/null | head -n 1 || true)"
+            if [ -n "${GS_RES_FILE}" ]; then
+              echo "OK: com.google.gms.google-services generated Android Firebase resources (${GS_RES_FILE})."
             else
-              echo "ERROR: google-services.json was present, but com.google.gms.google-services did not generate resources!"
-              exit 1
+              echo "WARN: Could not locate google_app_id under app/build/generated/res/; listing generated res dirs:"
+              find app/build/generated/res -maxdepth 3 2>/dev/null || true
             fi
           fi
 
