@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">e MART Delivery Partner</string>
+    <string name="title_activity_main">e MART Delivery Partner</string>
+    <string name="package_name">com.emart.deliverypartner</string>
+    <string name="custom_url_scheme">com.emart.deliverypartner</string>
+</resources>

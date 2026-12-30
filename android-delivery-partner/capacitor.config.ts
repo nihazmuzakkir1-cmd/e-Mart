@@ -1,22 +1,30 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
-const APP_BASE_URL =
+const APP_BASE_URL = (
   process.env.EMART_BASE_URL ||
-  'https://ais-pre-hktsc2rxgrb66mjkm3wm6s-312689396723.asia-east1.run.app';
+  'https://ais-pre-hktsc2rxgrb66mjkm3wm6s-312689396723.asia-east1.run.app'
+).replace(/\/+$/, '');
+
+let baseHost = 'ais-pre-hktsc2rxgrb66mjkm3wm6s-312689396723.asia-east1.run.app';
+try {
+  baseHost = new URL(APP_BASE_URL).hostname;
+} catch {
+  // keep default hosted domain
+}
 
 const config: CapacitorConfig = {
   appId: 'com.emart.deliverypartner',
   appName: 'e MART Delivery Partner',
   webDir: 'www',
   server: {
-    url: `${APP_BASE_URL.replace(/\/+$/, '')}/delivery-partner`,
+    url: `${APP_BASE_URL}/delivery-partner`,
     cleartext: false,
     androidScheme: 'https',
     allowNavigation: [
-      new URL(APP_BASE_URL).hostname,
-      'identitytoolkit.googleapis.com',
-      'securetoken.googleapis.com',
-      'firestore.googleapis.com',
+      baseHost,
+      '*.googleapis.com',
+      '*.firebaseapp.com',
+      '*.googleusercontent.com',
     ],
   },
   android: {

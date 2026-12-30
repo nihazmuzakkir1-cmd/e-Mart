@@ -1,39 +1,32 @@
-# e MART Delivery Partner — Official Android APK Build Guide
+# e MART Delivery Partner — Official Android APK Project
 
-**Package ID:** `com.emart.deliverypartner`  
-**App Name:** `e MART Delivery Partner`  
-**Dedicated App Route:** `/delivery-partner`
+- **App Name:** `e MART Delivery Partner`
+- **Package Name:** `com.emart.deliverypartner`
+- **Connected Backend Route:** `/delivery-partner` (existing e MART Firebase project)
 
-This standalone Android project connects securely to the existing e MART Firebase backend and Firestore role-based security rules. Only **approved Delivery Boys** with an Admin-issued **Delivery Boy ID (`EMD-XXXX`)** and password can sign in.
+## Directory Structure
+- `capacitor.config.ts` — Capacitor 6 app & HTTPS security configuration
+- `package.json` — Standalone Android build dependencies (isolated from main website)
+- `www/index.html` — Branded offline fallback screen
+- `android/app/src/main/AndroidManifest.xml` — Permissions (`INTERNET`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `CAMERA`), Google Maps & Dial intents, `allowBackup="false"`, `usesCleartextTraffic="false"`
+- `android/app/src/main/java/com/emart/deliverypartner/MainActivity.java` — Android entry activity
+- `android/app/src/main/res/values/strings.xml` — App name & package strings
+- `/.github/workflows/build-delivery-apk.yml` — Automated GitHub Actions APK compiler + SHA-256 generator
 
-## Option 1: Build APK Automatically with GitHub Actions (Recommended)
-1. Push this repository to GitHub.
-2. Open the **Actions** tab → select **Build e MART Delivery Partner APK** → click **Run workflow**.
-3. Wait ~4 minutes for the build to complete and download the generated `.apk` artifact.
-4. Upload the official `.apk` file to a secure HTTPS host (e.g. GitHub Release or Firebase Storage).
-5. In **e MART Admin Panel → Delivery Management → Android APK Release**:
-   - Set **Build Status** to `APK Build Verified & Ready`
-   - Paste the HTTPS APK download URL, version, file size, and SHA-256 checksum
-   - Check **Publish official APK download link to all approved Delivery Boys** and save.
+## How to Build the APK (Existing e MART GitHub Repo)
+1. Sync/push this workspace to your existing **e MART** GitHub repository.
+2. Open the repository on GitHub → **Actions** tab.
+3. Select **Build e MART Delivery Partner APK** → click **Run workflow** (confirm your hosted HTTPS URL).
+4. Once green, download the `e-mart-delivery-partner-apk` artifact (`app-debug.apk` + `app-debug.apk.sha256`).
+5. Upload the verified `.apk` to a secure HTTPS host (e.g. GitHub Release or Firebase Storage).
+6. Open **e MART Admin Panel → Delivery Management → Android APK Release**, set status to **APK Build Verified & Ready**, paste the HTTPS link, version, file size, and SHA-256 checksum, then enable **Publish official APK download link to all approved Delivery Boys**.
 
-## Option 2: Build APK Locally with Android Studio
-Prerequisites: Node.js 20+, JDK 17+, Android Studio (with Android SDK 34).
-
+## Local Build (Android Studio)
 ```bash
 cd android-delivery-partner
 npm install
+npx cap add android
+# Restore AndroidManifest.xml, MainActivity.java, and strings.xml if overwritten
 npx cap sync android
-cd android
-./gradlew assembleDebug    # Debug APK for testing
-# OR configure signingConfigs in app/build.gradle and run:
-./gradlew assembleRelease  # Signed Release APK
+cd android && ./gradlew assembleDebug
 ```
-
-Output path:
-- Debug: `android-delivery-partner/android/app/build/outputs/apk/debug/app-debug.apk`
-- Release: `android-delivery-partner/android/app/build/outputs/apk/release/app-release.apk`
-
-## Security Notes
-- `allowBackup="false"` and `usesCleartextTraffic="false"` enforce encrypted HTTPS-only transport.
-- No Admin credentials, secret keys, or Seller tools are included in this APK package.
-- Permissions are verified strictly by backend Firestore security rules on every operation.
