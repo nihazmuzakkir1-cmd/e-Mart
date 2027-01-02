@@ -63,20 +63,29 @@ interface NativeGoogleAuthPlugin {
     scopes?: string[];
     grantOfflineAccess?: boolean;
   }) => Promise<void>;
-  signIn: () => Promise<NativeGoogleAuthUser>;
+  signIn: (options?: { clientId?: string }) => Promise<NativeGoogleAuthUser>;
   signOut: () => Promise<void>;
 }
 
 let nativeGoogleAuthInitialized = false;
 
-function getNativeGoogleAuthPlugin(): NativeGoogleAuthPlugin | null {
+function getNativeGoogleAuthPlugin(): { name: 'EmartGoogleAuth' | 'GoogleAuth'; plugin: NativeGoogleAuthPlugin } | null {
   if (typeof window === 'undefined') return null;
   const win = window as unknown as {
-    Capacitor?: { Plugins?: { GoogleAuth?: NativeGoogleAuthPlugin } };
+    Capacitor?: {
+      Plugins?: {
+        EmartGoogleAuth?: NativeGoogleAuthPlugin;
+        GoogleAuth?: NativeGoogleAuthPlugin;
+      };
+    };
   };
-  const plugin = win.Capacitor?.Plugins?.GoogleAuth;
-  if (plugin && typeof plugin.signIn === 'function') {
-    return plugin;
+  const emartPlugin = win.Capacitor?.Plugins?.EmartGoogleAuth;
+  if (emartPlugin && typeof emartPlugin.signIn === 'function') {
+    return { name: 'EmartGoogleAuth', plugin: emartPlugin };
+  }
+  const legacyPlugin = win.Capacitor?.Plugins?.GoogleAuth;
+  if (legacyPlugin && typeof legacyPlugin.signIn === 'function') {
+    return { name: 'GoogleAuth', plugin: legacyPlugin };
   }
   return null;
 }
@@ -190,12 +199,13 @@ export function getAuthProviderLabel(user: User | null): string {
 
 export async function signInWithGoogleCredentialAuto(): Promise<User> {
   if (isNativeAndroidWebView()) {
-    const plugin = getNativeGoogleAuthPlugin();
-    if (!plugin) {
+    const entry = getNativeGoogleAuthPlugin();
+    if (!entry) {
       throw new Error(
         'Native Google Sign-In plugin is missing in this APK build. Please install the latest rebuilt e MART APK, or sign in with Email & Password / continue as a Guest.'
       );
     }
+    const { name, plugin } = entry;
     try {
       if (!nativeGoogleAuthInitialized && typeof plugin.initialize === 'function') {
         await plugin.initialize({
@@ -205,7 +215,10 @@ export async function signInWithGoogleCredentialAuto(): Promise<User> {
         });
         nativeGoogleAuthInitialized = true;
       }
-      const gUser = await plugin.signIn();
+      const gUser =
+        name === 'EmartGoogleAuth'
+          ? await plugin.signIn({ clientId: firebaseConfig.oAuthClientId })
+          : await plugin.signIn();
       const idToken = gUser?.authentication?.idToken || gUser?.idToken || '';
       if (!idToken) {
         throw new Error(
@@ -341,18 +354,18 @@ export async function changeCustomerPassword(
 
 export async function signOutCustomer(): Promise<void> {
   if (isNativeAndroidWebView()) {
-    const plugin = getNativeGoogleAuthPlugin();
-    if (plugin && typeof plugin.signOut === 'function') {
+    const entry = getNativeGoogleAuthPlugin();
+    if (entry && typeof entry.plugin.signOut === 'function') {
       try {
-        if (!nativeGoogleAuthInitialized && typeof plugin.initialize === 'function') {
-          await plugin.initialize({
+        if (!nativeGoogleAuthInitialized && typeof entry.plugin.initialize === 'function') {
+          await entry.plugin.initialize({
             clientId: firebaseConfig.oAuthClientId,
             scopes: ['profile', 'email'],
             grantOfflineAccess: false,
           });
           nativeGoogleAuthInitialized = true;
         }
-        await plugin.signOut();
+        await entry.plugin.signOut();
       } catch {
         // non-fatal: still complete Firebase sign-out below
       }

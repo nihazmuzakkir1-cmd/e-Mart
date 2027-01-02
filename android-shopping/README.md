@@ -33,7 +33,7 @@ Without keystore secrets, the workflow still outputs `e-mart-shopping.apk` (unsi
 4. Download the `e-mart-shopping-apk` artifact and verify on an Android device.
 
 ## Native Google Sign-In Setup Checklist (Required in Firebase Console)
-The app uses native Capacitor Google Sign-In (`@codetrix-studio/capacitor-google-auth`) exchanged with Firebase Authentication via `GoogleAuthProvider.credential(idToken)` → `signInWithCredential`.
+The app uses a dedicated native Google Sign-In plugin (`EmartGoogleAuthPlugin.java`, backed by Google Play Services `GoogleSignInClient.requestIdToken`) exchanged with Firebase Authentication via `GoogleAuthProvider.credential(idToken)` → `signInWithCredential` (with automatic fallback to `@codetrix-studio/capacitor-google-auth` on older APKs). It skips legacy `AccountManager.getAuthToken()` / `tokeninfo` calls and never logs OAuth tokens.
 
 - **Android Package Name:** `com.emart.shopping`
 - **Google Services File (required Gradle path):** `android-shopping/android/app/google-services.json` (do **not** place it under `src/main/`)

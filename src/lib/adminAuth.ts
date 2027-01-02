@@ -2,7 +2,6 @@ import {
   getIdTokenResult,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
-  signInWithPopup,
   signOut,
   User,
 } from 'firebase/auth';
@@ -15,7 +14,8 @@ import {
   Timestamp,
   updateDoc,
 } from 'firebase/firestore';
-import { auth, db, googleProvider } from './firebase';
+import { auth, db } from './firebase';
+import { signInWithGoogleCredentialAuto } from './customerAccount';
 
 const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours max session lifetime
 export const ADMIN_IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes idle timeout
@@ -164,8 +164,8 @@ export async function signInAdminGoogle(): Promise<{
   error?: string;
 }> {
   try {
-    const cred = await signInWithPopup(auth, googleProvider);
-    const allowed = await verifyAdminAccess(cred.user);
+    const user = await signInWithGoogleCredentialAuto();
+    const allowed = await verifyAdminAccess(user);
     if (!allowed) {
       await signOut(auth);
       return {
@@ -173,13 +173,10 @@ export async function signInAdminGoogle(): Promise<{
         error: 'Access denied. This account is not authorized.',
       };
     }
-    return { ok: true, user: cred.user };
+    return { ok: true, user };
   } catch (err) {
-    const code = (err as { code?: string })?.code || '';
-    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-      return { ok: false, error: 'Sign-in was cancelled.' };
-    }
-    return { ok: false, error: 'Authentication failed. Please try again.' };
+    const msg = err instanceof Error && err.message ? err.message : 'Authentication failed. Please try again.';
+    return { ok: false, error: msg };
   }
 }
 
