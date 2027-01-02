@@ -37,6 +37,7 @@ import {
 } from '../types/marketplace';
 import { auth } from '../lib/firebase';
 import {
+  calculatePartnerStats,
   fetchDeliveryAppRelease,
   fetchDeliveryPartnerProfile,
   fetchMyDeliveryAssignments,
@@ -100,7 +101,9 @@ export function DeliveryPartnerApp({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
   const [reasonInputs, setReasonInputs] = useState<Record<string, string>>({});
+  const [codChecks, setCodChecks] = useState<Record<string, boolean>>({});
   const [proofPhotos, setProofPhotos] = useState<Record<string, string>>({});
+  const [historyFilter, setHistoryFilter] = useState<'completed' | 'issues' | 'all'>('completed');
   const [sharingGps, setSharingGps] = useState(false);
   const watchIdRef = useRef<number | null>(null);
 
@@ -258,6 +261,14 @@ export function DeliveryPartnerApp({
         failureReason: nextStatus === 'Failed' ? reasonInputs[assignment.id] : undefined,
         returnReason: nextStatus === 'Returned' ? reasonInputs[assignment.id] : undefined,
         otpInput: nextStatus === 'Delivered' ? otpInputs[assignment.id] : undefined,
+        codCollected:
+          nextStatus === 'Delivered' && assignment.paymentMethod === 'COD'
+            ? Boolean(codChecks[assignment.id])
+            : undefined,
+        codCollectedAmount:
+          nextStatus === 'Delivered' && assignment.paymentMethod === 'COD'
+            ? assignment.orderTotal
+            : undefined,
         deliveryProofUrl: proofPhotos[assignment.id],
       });
       if (!res.ok) {
@@ -273,7 +284,11 @@ export function DeliveryPartnerApp({
       notify(`Order ${assignment.trackingNumber} updated to ${nextStatus}`);
       setReasonInputs((p) => ({ ...p, [assignment.id]: '' }));
       setOtpInputs((p) => ({ ...p, [assignment.id]: '' }));
+      setCodChecks((p) => ({ ...p, [assignment.id]: false }));
       await loadPartnerWorkspace(partner.uid);
+      if (BUCKETS.some((b) => b.id === nextStatus)) {
+        setBucket(nextStatus);
+      }
     } finally {
       setBusyId(null);
     }
@@ -301,17 +316,22 @@ export function DeliveryPartnerApp({
     [assignments, bucket]
   );
 
-  const earningsSummary = useMemo(() => {
-    const delivered = assignments.filter((a) => a.status === 'Delivered');
-    const earned = delivered.reduce((s, a) => s + (a.commissionAmount || 0), 0);
-    const paid = payouts.filter((p) => p.status === 'paid').reduce((s, p) => s + p.amount, 0);
-    return {
-      completed: delivered.length,
-      earned,
-      paid,
-      due: Math.max(0, earned - paid),
-    };
-  }, [assignments, payouts]);
+  const earningsSummary = useMemo(
+    () => calculatePartnerStats(assignments, payouts),
+    [assignments, payouts]
+  );
+
+  const historyRows = useMemo(() => {
+    if (historyFilter === 'completed') {
+      return assignments.filter((a) => a.status === 'Delivered');
+    }
+    if (historyFilter === 'issues') {
+      return assignments.filter(
+        (a) => a.status === 'Failed' || a.status === 'Returned' || a.status === 'Rejected'
+      );
+    }
+    return assignments;
+  }, [assignments, historyFilter]);
 
   if (authLoading || checking) {
     return (
@@ -613,6 +633,33 @@ export function DeliveryPartnerApp({
 
         {tab === 'dashboard' && (
           <div className="space-y-4">
+            {/* Live Delivery Statistics Summary */}
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+              {[
+                { label: 'Active', val: String(earningsSummary.active) },
+                { label: 'Delivered', val: String(earningsSummary.delivered) },
+                {
+                  label: 'Failed/Ret.',
+                  val: String(earningsSummary.failed + earningsSummary.returned),
+                },
+                {
+                  label: 'COD Collected',
+                  val: formatMoney(earningsSummary.codCollectedTotal, currencySymbol),
+                },
+                { label: 'Earned', val: formatMoney(earningsSummary.earned, currencySymbol) },
+              ].map((stat) => (
+                <div
+                  key={stat.label}
+                  className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-left"
+                >
+                  <p className="text-[10px] text-slate-500 truncate">{stat.label}</p>
+                  <p className="font-mono text-sm font-bold text-[#0B1F3A] tabular-nums truncate">
+                    {stat.val}
+                  </p>
+                </div>
+              ))}
+            </div>
+
             {/* 7 Status Bucket Cards */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {BUCKETS.map((b) => (
@@ -652,16 +699,50 @@ export function DeliveryPartnerApp({
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <p className="font-mono text-sm font-bold text-[#0B1F3A]">
-                            {a.trackingNumber}
-                          </p>
-                          <p className="text-[11px] text-slate-500">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <p className="font-mono text-sm font-bold text-[#0B1F3A]">
+                              {a.trackingNumber}
+                            </p>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
+                                a.status === 'Delivered'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : a.status === 'Failed' || a.status === 'Rejected'
+                                  ? 'bg-orange-50 text-orange-800 border-orange-200'
+                                  : a.status === 'Returned'
+                                  ? 'bg-slate-100 text-slate-700 border-slate-300'
+                                  : 'bg-[#F0FDFA] text-[#0F766E] border-teal-200'
+                              }`}
+                            >
+                              {a.status}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
                             {a.itemCount} item(s) · {a.paymentMethod} ·{' '}
                             {formatMoney(a.orderTotal, currencySymbol)}
+                            {a.paymentMethod === 'COD' && a.status !== 'Delivered'
+                              ? ' (Collect on Delivery)'
+                              : ''}
                           </p>
                         </div>
-                        <span className="text-xs font-bold text-[#0D9488] bg-[#F0FDFA] border border-teal-200 px-2.5 py-1 rounded-lg">
-                          Earn {formatMoney(a.commissionAmount, currencySymbol)}
+                        <span
+                          className={`text-xs font-bold px-2.5 py-1 rounded-lg border shrink-0 ${
+                            a.status === 'Delivered'
+                              ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                              : a.status === 'Failed' ||
+                                a.status === 'Returned' ||
+                                a.status === 'Rejected'
+                              ? 'text-slate-500 bg-slate-50 border-slate-200'
+                              : 'text-[#0D9488] bg-[#F0FDFA] border-teal-200'
+                          }`}
+                        >
+                          {a.status === 'Delivered'
+                            ? `Earned ${formatMoney(a.commissionAmount, currencySymbol)}`
+                            : a.status === 'Failed' ||
+                              a.status === 'Returned' ||
+                              a.status === 'Rejected'
+                            ? 'Not Earned'
+                            : `Est. ${formatMoney(a.commissionAmount, currencySymbol)}`}
                         </span>
                       </div>
 
@@ -740,34 +821,81 @@ export function DeliveryPartnerApp({
                             onClick={() => void handleTransition(a, 'Picked Up')}
                             className="w-full py-2.5 rounded-lg bg-[#0B1F3A] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
                           >
-                            Confirm Picked Up from Seller / Hub
+                            {busy ? 'Updating...' : 'Mark as Picked Up'}
                           </button>
+                          <div className="flex gap-2">
+                            <input
+                              value={reasonInputs[a.id] || ''}
+                              onChange={(e) =>
+                                setReasonInputs((p) => ({ ...p, [a.id]: e.target.value }))
+                              }
+                              placeholder="Reason (required only if rejecting before pickup)"
+                              className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs"
+                            />
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleTransition(a, 'Rejected')}
+                              className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 disabled:opacity-60 text-red-700 text-xs font-bold cursor-pointer"
+                            >
+                              Reject
+                            </button>
+                          </div>
                         </div>
                       )}
 
                       {a.status === 'Picked Up' && (
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-2">
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleTransition(a, 'Out for Delivery')}
-                            className="py-2.5 rounded-lg bg-[#0D9488] text-white text-xs font-bold cursor-pointer"
+                            className="w-full py-2.5 rounded-lg bg-[#0D9488] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
                           >
-                            Start Out for Delivery
+                            {busy ? 'Updating...' : 'Mark as Out for Delivery'}
                           </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleTransition(a, 'Returned')}
-                            className="py-2.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
-                          >
-                            Mark Returned
-                          </button>
+                          <div className="flex gap-2">
+                            <input
+                              value={reasonInputs[a.id] || ''}
+                              onChange={(e) =>
+                                setReasonInputs((p) => ({ ...p, [a.id]: e.target.value }))
+                              }
+                              placeholder="Mandatory return reason (min 3 chars)"
+                              className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs"
+                            />
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleTransition(a, 'Returned')}
+                              className="px-3 py-2 rounded-lg bg-slate-100 border border-slate-200 disabled:opacity-60 text-slate-700 text-xs font-bold cursor-pointer"
+                            >
+                              Returned
+                            </button>
+                          </div>
                         </div>
                       )}
 
                       {a.status === 'Out for Delivery' && (
                         <div className="space-y-2.5 pt-1 border-t border-slate-100">
+                          {a.paymentMethod === 'COD' && (
+                            <label className="flex items-start gap-2.5 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(codChecks[a.id])}
+                                onChange={(e) =>
+                                  setCodChecks((p) => ({ ...p, [a.id]: e.target.checked }))
+                                }
+                                className="mt-0.5 accent-[#0D9488]"
+                              />
+                              <span>
+                                <strong>COD Collection Required:</strong> Confirm you collected{' '}
+                                <span className="font-mono font-bold">
+                                  {formatMoney(a.orderTotal, currencySymbol)}
+                                </span>{' '}
+                                from the customer before marking Delivered.
+                              </span>
+                            </label>
+                          )}
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <input
                               type="text"
@@ -800,36 +928,38 @@ export function DeliveryPartnerApp({
                             type="button"
                             disabled={busy}
                             onClick={() => void handleTransition(a, 'Delivered')}
-                            className="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5"
+                            className="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5"
                           >
                             <CheckCircle2 className="w-4 h-4" />
-                            Verify OTP & Mark Delivered
+                            {busy ? 'Completing...' : 'Mark as Delivered'}
                           </button>
-                          <div className="flex gap-2">
+                          <div className="space-y-1.5">
                             <input
                               value={reasonInputs[a.id] || ''}
                               onChange={(e) =>
                                 setReasonInputs((p) => ({ ...p, [a.id]: e.target.value }))
                               }
-                              placeholder="Reason if failed or returned..."
-                              className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs"
+                              placeholder="Mandatory reason for Failed Delivery or Returned..."
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
                             />
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleTransition(a, 'Failed')}
-                              className="px-3 py-2 rounded-lg bg-orange-50 border border-orange-200 text-orange-800 text-xs font-bold cursor-pointer"
-                            >
-                              Failed
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleTransition(a, 'Returned')}
-                              className="px-3 py-2 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
-                            >
-                              Return
-                            </button>
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleTransition(a, 'Failed')}
+                                className="py-2 rounded-lg bg-orange-50 border border-orange-200 disabled:opacity-60 text-orange-800 text-xs font-bold cursor-pointer"
+                              >
+                                Failed Delivery
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleTransition(a, 'Returned')}
+                                className="py-2 rounded-lg bg-slate-100 border border-slate-200 disabled:opacity-60 text-slate-700 text-xs font-bold cursor-pointer"
+                              >
+                                Returned
+                              </button>
+                            </div>
                           </div>
                         </div>
                       )}
@@ -841,39 +971,53 @@ export function DeliveryPartnerApp({
                               Failure reason: {a.failureReason}
                             </p>
                           )}
-                          <div className="grid grid-cols-2 gap-2">
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleTransition(a, 'Out for Delivery')}
-                              className="py-2 rounded-lg bg-[#0D9488] text-white text-xs font-bold cursor-pointer"
-                            >
-                              Retry Delivery
-                            </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleTransition(a, 'Out for Delivery')}
+                            className="w-full py-2.5 rounded-lg bg-[#0D9488] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                          >
+                            {busy ? 'Updating...' : 'Retry — Mark as Out for Delivery'}
+                          </button>
+                          <div className="flex gap-2">
+                            <input
+                              value={reasonInputs[a.id] || ''}
+                              onChange={(e) =>
+                                setReasonInputs((p) => ({ ...p, [a.id]: e.target.value }))
+                              }
+                              placeholder="Mandatory return reason (min 3 chars)"
+                              className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs"
+                            />
                             <button
                               type="button"
                               disabled={busy}
                               onClick={() => void handleTransition(a, 'Returned')}
-                              className="py-2 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+                              className="px-3 py-2 rounded-lg bg-slate-100 border border-slate-200 disabled:opacity-60 text-slate-700 text-xs font-bold cursor-pointer"
                             >
-                              Mark Returned
+                              Returned
                             </button>
                           </div>
                         </div>
                       )}
 
                       {a.status === 'Delivered' && (
-                        <div className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 flex items-center gap-1.5">
-                          <CheckCircle2 className="w-4 h-4 shrink-0" />
-                          Delivered · OTP Verified · Commission Earned:{' '}
-                          {formatMoney(a.commissionAmount, currencySymbol)}
+                        <div className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 flex items-start gap-1.5">
+                          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                          <span>
+                            Delivered · OTP Verified
+                            {a.paymentMethod === 'COD' && a.codCollected
+                              ? ` · COD Collected (${formatMoney(a.codCollectedAmount ?? a.orderTotal, currencySymbol)})`
+                              : ''}
+                            {' · '}Commission Earned:{' '}
+                            <strong>{formatMoney(a.commissionAmount, currencySymbol)}</strong>
+                          </span>
                         </div>
                       )}
 
                       {a.status === 'Returned' && (
                         <div className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 flex items-center gap-1.5">
                           <RotateCcw className="w-4 h-4 shrink-0" />
-                          Returned {a.returnReason ? `— ${a.returnReason}` : ''}
+                          Returned {a.returnReason ? `— ${a.returnReason}` : ''} · No commission earned
                         </div>
                       )}
                     </div>
@@ -886,45 +1030,124 @@ export function DeliveryPartnerApp({
 
         {tab === 'history' && (
           <div className="space-y-3">
-            <h2 className="font-display text-base font-bold text-[#0B1F3A]">Delivery History</h2>
-            {assignments.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-base font-bold text-[#0B1F3A]">Delivery History</h2>
+              <div className="flex gap-1.5">
+                {[
+                  {
+                    id: 'completed' as const,
+                    label: `Completed (${earningsSummary.delivered})`,
+                  },
+                  {
+                    id: 'issues' as const,
+                    label: `Failed / Ret. (${earningsSummary.failed + earningsSummary.returned + earningsSummary.rejected})`,
+                  },
+                  { id: 'all' as const, label: `All (${earningsSummary.totalAssigned})` },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setHistoryFilter(f.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      historyFilter === f.id
+                        ? 'bg-[#0B1F3A] text-white'
+                        : 'bg-white border border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {historyRows.length === 0 ? (
               <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs text-slate-500">
-                No delivery assignments yet.
+                No deliveries in this history view yet.
               </div>
             ) : (
-              assignments.map((a) => (
-                <div
-                  key={a.id}
-                  className="bg-white border border-slate-200 rounded-xl p-4 flex items-center justify-between gap-3 text-xs"
-                >
-                  <div>
-                    <p className="font-mono font-bold text-[#0B1F3A]">{a.trackingNumber}</p>
-                    <p className="text-slate-600">{a.customerName} · {a.city}</p>
-                    <p className="text-[11px] text-slate-400">
-                      <Clock className="w-3 h-3 inline mr-1" />
-                      {formatTimestamp(a.updatedAt || a.createdAt)}
-                    </p>
+              historyRows.map((a) => {
+                const earnedCommission = a.status === 'Delivered';
+                const reasonText =
+                  a.status === 'Failed'
+                    ? a.failureReason
+                    : a.status === 'Returned'
+                    ? a.returnReason
+                    : a.status === 'Rejected'
+                    ? a.rejectionReason
+                    : '';
+                return (
+                  <div
+                    key={a.id}
+                    className="bg-white border border-slate-200 rounded-xl p-4 flex items-start justify-between gap-3 text-xs"
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="font-mono font-bold text-[#0B1F3A]">{a.trackingNumber}</p>
+                      <p className="text-slate-600">
+                        {a.customerName} · {a.city} · {a.paymentMethod}
+                        {a.paymentMethod === 'COD' && a.codCollected
+                          ? ` (COD Collected ${formatMoney(a.codCollectedAmount ?? a.orderTotal, currencySymbol)})`
+                          : ''}
+                      </p>
+                      {reasonText && (
+                        <p className="text-[11px] text-orange-700 font-medium">
+                          Reason: {reasonText}
+                        </p>
+                      )}
+                      <p className="text-[11px] text-slate-400">
+                        <Clock className="w-3 h-3 inline mr-1" />
+                        {formatTimestamp(
+                          a.deliveredAt || a.returnedAt || a.failedAt || a.updatedAt || a.createdAt
+                        )}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span
+                        className={`font-bold ${
+                          earnedCommission
+                            ? 'text-emerald-700'
+                            : a.status === 'Failed' || a.status === 'Rejected'
+                            ? 'text-orange-700'
+                            : 'text-[#0B1F3A]'
+                        }`}
+                      >
+                        {a.status}
+                      </span>
+                      <p
+                        className={`font-mono ${
+                          earnedCommission ? 'text-[#0D9488] font-semibold' : 'text-slate-400'
+                        }`}
+                      >
+                        {earnedCommission
+                          ? formatMoney(a.commissionAmount, currencySymbol)
+                          : 'Not earned'}
+                      </p>
+                    </div>
                   </div>
-                  <div className="text-right">
-                    <span className="font-bold text-[#0B1F3A]">{a.status}</span>
-                    <p className="text-[#0D9488] font-mono">
-                      {formatMoney(a.commissionAmount, currencySymbol)}
-                    </p>
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         )}
 
         {tab === 'earnings' && (
           <div className="space-y-4">
+            <p className="text-[11px] text-slate-600 bg-white border border-slate-200 rounded-xl px-3.5 py-2.5">
+              Delivery commission is calculated strictly after successful <strong>Delivered</strong>{' '}
+              verification. Failed, returned, or rejected orders do not earn commission.
+            </p>
             <div className="grid grid-cols-2 gap-3">
               {[
-                { label: 'Completed Deliveries', val: String(earningsSummary.completed) },
+                { label: 'Completed Deliveries', val: String(earningsSummary.delivered) },
                 { label: 'Total Earned', val: formatMoney(earningsSummary.earned, currencySymbol) },
                 { label: 'Paid Out', val: formatMoney(earningsSummary.paid, currencySymbol) },
                 { label: 'Balance Due', val: formatMoney(earningsSummary.due, currencySymbol) },
+                {
+                  label: 'COD Collected Orders',
+                  val: String(earningsSummary.codCollectedCount),
+                },
+                {
+                  label: 'COD Cash Collected',
+                  val: formatMoney(earningsSummary.codCollectedTotal, currencySymbol),
+                },
               ].map((k) => (
                 <div key={k.label} className="bg-white border border-slate-200 rounded-xl p-4">
                   <p className="text-[11px] text-slate-500">{k.label}</p>

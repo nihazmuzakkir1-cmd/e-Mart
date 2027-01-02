@@ -966,6 +966,12 @@ function AdminOrderRow({
         </div>
       )}
 
+      {order.deliveryNotes && (
+        <div className="px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-700">
+          <strong>Delivery Note:</strong> {order.deliveryNotes}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 pt-2 border-t border-slate-100">
         <select
           disabled={locked}
@@ -999,6 +1005,9 @@ function AdminOrderRow({
           title="Assign or change courier company"
         >
           <option value="">Courier company</option>
+          {partner && !DELIVERY_PARTNERS.includes(partner) && (
+            <option value={partner}>{partner}</option>
+          )}
           {DELIVERY_PARTNERS.map((p) => (
             <option key={p} value={p}>
               {p}

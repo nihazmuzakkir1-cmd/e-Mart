@@ -36,8 +36,11 @@ import {
   generateDeliveryOtp,
   generateDeliveryPartnerCode,
   getDeviceLabel,
+  normalizeOrderStatus,
   Order,
+  OrderStatus,
   timestampToMillis,
+  TrackingStatusStep,
 } from '../types/marketplace';
 
 function makeId(prefix: string): string {
@@ -229,7 +232,8 @@ export async function signInWithPartnerId(
     }
     const cred = await signInWithEmailAndPassword(auth, dir.authEmail, password);
     const profile = await fetchDeliveryPartnerProfile(cred.user.uid);
-    if (!profile || profile.status !== 'approved' || profile.partnerCode !== partnerCode) {
+    const normalizedProfileCode = (profile?.partnerCode || '').trim().toUpperCase();
+    if (!profile || profile.status !== 'approved' || normalizedProfileCode !== partnerCode) {
       await signOut(auth);
       return {
         ok: false,
@@ -370,7 +374,27 @@ function sanitizeTimeline(entries: unknown): DeliveryTimelineEntry[] {
     });
 }
 
-function isAllowedPartnerTransition(
+function sanitizeStatusHistory(entries: unknown): TrackingStatusStep[] {
+  if (!Array.isArray(entries)) return [];
+  return entries
+    .filter((entry): entry is TrackingStatusStep => Boolean(entry && typeof entry === 'object'))
+    .map((entry) => {
+      const clean: TrackingStatusStep = {
+        status: normalizeOrderStatus(entry.status),
+        at: typeof entry.at === 'string' && entry.at ? entry.at : new Date().toISOString(),
+      };
+      if (typeof entry.note === 'string' && entry.note.trim().length > 0) {
+        clean.note = entry.note.trim().slice(0, 300);
+      }
+      return clean;
+    });
+}
+
+function isTerminalOrderStatusValue(status?: string | null): boolean {
+  return status === 'Delivered' || status === 'Cancel Order' || status === 'Cancelled';
+}
+
+export function isAllowedPartnerTransition(
   from: DeliveryAssignmentStatus,
   to: DeliveryAssignmentStatus
 ): boolean {
@@ -384,6 +408,192 @@ function isAllowedPartnerTransition(
   return false;
 }
 
+function resolveSyncedOrderStatus(
+  deliveryStatus: DeliveryAssignmentStatus,
+  rawOrderStatus: string
+): string {
+  if (deliveryStatus === 'Picked Up') {
+    if (
+      rawOrderStatus === 'Pending' ||
+      rawOrderStatus === 'Order Confirmed' ||
+      rawOrderStatus === 'Confirmed' ||
+      rawOrderStatus === 'Processing' ||
+      rawOrderStatus === 'Ready for Pickup'
+    ) {
+      return 'Shipped';
+    }
+    return rawOrderStatus;
+  }
+  if (deliveryStatus === 'Out for Delivery') return 'Out for Delivery';
+  if (deliveryStatus === 'Delivered') return 'Delivered';
+  if (deliveryStatus === 'Failed' || deliveryStatus === 'Returned') return 'Failed Delivery';
+  return rawOrderStatus;
+}
+
+export function mapDeliveryStatusToOrderStatus(
+  deliveryStatus: DeliveryAssignmentStatus,
+  currentOrderStatus: string
+): OrderStatus {
+  const norm = normalizeOrderStatus(currentOrderStatus);
+  if (deliveryStatus === 'Picked Up') {
+    if (
+      norm === 'Pending' ||
+      norm === 'Order Confirmed' ||
+      norm === 'Processing' ||
+      norm === 'Ready for Pickup'
+    ) {
+      return 'Shipped';
+    }
+    return norm;
+  }
+  if (deliveryStatus === 'Out for Delivery') return 'Out for Delivery';
+  if (deliveryStatus === 'Delivered') return 'Delivered';
+  if (deliveryStatus === 'Failed' || deliveryStatus === 'Returned') return 'Failed Delivery';
+  return norm;
+}
+
+function roundMoney(value: number): number {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+export function calculatePartnerStats(
+  assignments: DeliveryAssignment[],
+  payouts: DeliveryPayoutRecord[]
+): {
+  totalAssigned: number;
+  active: number;
+  delivered: number;
+  failed: number;
+  returned: number;
+  rejected: number;
+  codCollectedCount: number;
+  codCollectedTotal: number;
+  earned: number;
+  paid: number;
+  due: number;
+} {
+  const deliveredRows = assignments.filter((a) => a.status === 'Delivered');
+  const failedRows = assignments.filter((a) => a.status === 'Failed');
+  const returnedRows = assignments.filter((a) => a.status === 'Returned');
+  const rejectedRows = assignments.filter((a) => a.status === 'Rejected');
+  const activeRows = assignments.filter((a) =>
+    ['Pending Assignment', 'Assigned', 'Accepted', 'Picked Up', 'Out for Delivery'].includes(
+      a.status
+    )
+  );
+  const codDelivered = deliveredRows.filter((a) => a.paymentMethod === 'COD');
+  const codCollectedTotal = codDelivered.reduce(
+    (sum, a) => sum + (typeof a.codCollectedAmount === 'number' ? a.codCollectedAmount : a.orderTotal),
+    0
+  );
+  const earned = deliveredRows.reduce((sum, a) => sum + (a.commissionAmount || 0), 0);
+  const paid = payouts.filter((p) => p.status === 'paid').reduce((sum, p) => sum + p.amount, 0);
+  return {
+    totalAssigned: assignments.length,
+    active: activeRows.length,
+    delivered: deliveredRows.length,
+    failed: failedRows.length,
+    returned: returnedRows.length,
+    rejected: rejectedRows.length,
+    codCollectedCount: codDelivered.length,
+    codCollectedTotal,
+    earned,
+    paid,
+    due: Math.max(0, earned - paid),
+  };
+}
+
+export interface DeliveryStatusUpdateOptions {
+  note?: string;
+  rejectionReason?: string;
+  failureReason?: string;
+  returnReason?: string;
+  otpInput?: string;
+  codCollected?: boolean;
+  codCollectedAmount?: number;
+  deliveryProofUrl?: string;
+  lat?: number;
+  lng?: number;
+}
+
+export function validateDeliveryStatusInput(
+  nextStatus: DeliveryAssignmentStatus,
+  options: DeliveryStatusUpdateOptions | undefined,
+  paymentMethod: 'UPI' | 'COD',
+  orderTotal: number
+): {
+  ok: boolean;
+  error?: string;
+  rejectionReason: string;
+  failureReason: string;
+  returnReason: string;
+} {
+  let rejectionReason = '';
+  let failureReason = '';
+  let returnReason = '';
+
+  if (nextStatus === 'Rejected') {
+    rejectionReason = (options?.rejectionReason || '').trim().slice(0, 300);
+    if (rejectionReason.length < 3) {
+      return {
+        ok: false,
+        error: 'Please enter a rejection reason (at least 3 characters).',
+        rejectionReason,
+        failureReason,
+        returnReason,
+      };
+    }
+  }
+  if (nextStatus === 'Failed') {
+    failureReason = (options?.failureReason || '').trim().slice(0, 300);
+    if (failureReason.length < 3) {
+      return {
+        ok: false,
+        error: 'Please enter a failure reason (at least 3 characters).',
+        rejectionReason,
+        failureReason,
+        returnReason,
+      };
+    }
+  }
+  if (nextStatus === 'Returned') {
+    returnReason = (options?.returnReason || '').trim().slice(0, 300);
+    if (returnReason.length < 3) {
+      return {
+        ok: false,
+        error: 'Please enter a return reason (at least 3 characters).',
+        rejectionReason,
+        failureReason,
+        returnReason,
+      };
+    }
+  }
+  if (nextStatus === 'Delivered' && paymentMethod === 'COD') {
+    if (!options?.codCollected) {
+      return {
+        ok: false,
+        error: 'Please confirm COD cash/payment collection before marking this order Delivered.',
+        rejectionReason,
+        failureReason,
+        returnReason,
+      };
+    }
+    const collected =
+      typeof options.codCollectedAmount === 'number' ? options.codCollectedAmount : orderTotal;
+    if (Math.abs(collected - orderTotal) >= 0.01) {
+      return {
+        ok: false,
+        error: `Collected COD amount must match the order total (${orderTotal}).`,
+        rejectionReason,
+        failureReason,
+        returnReason,
+      };
+    }
+  }
+
+  return { ok: true, rejectionReason, failureReason, returnReason };
+}
+
 class DeliveryBusinessError extends Error {
   constructor(message: string) {
     super(message);
@@ -394,16 +604,7 @@ class DeliveryBusinessError extends Error {
 export async function updateDeliveryAssignmentStatus(
   assignment: DeliveryAssignment,
   nextStatus: DeliveryAssignmentStatus,
-  options?: {
-    note?: string;
-    rejectionReason?: string;
-    failureReason?: string;
-    returnReason?: string;
-    otpInput?: string;
-    deliveryProofUrl?: string;
-    lat?: number;
-    lng?: number;
-  }
+  options?: DeliveryStatusUpdateOptions
 ): Promise<{ ok: boolean; error?: string; refreshRequired?: boolean }> {
   const currentUser = auth.currentUser;
   if (!currentUser) {
@@ -413,34 +614,49 @@ export async function updateDeliveryAssignmentStatus(
     };
   }
 
-  // Validate required inputs before opening the transaction
-  let rejectionReason = '';
-  let failureReason = '';
-  let returnReason = '';
-  if (nextStatus === 'Rejected') {
-    rejectionReason = (options?.rejectionReason || '').trim().slice(0, 300);
-    if (rejectionReason.length < 3) {
-      return { ok: false, error: 'Please enter a rejection reason (at least 3 characters).' };
-    }
+  // Validate required reasons and COD collection before opening the transaction
+  const inputCheck = validateDeliveryStatusInput(
+    nextStatus,
+    options,
+    assignment.paymentMethod,
+    assignment.orderTotal
+  );
+  if (!inputCheck.ok) {
+    return { ok: false, error: inputCheck.error };
   }
-  if (nextStatus === 'Failed') {
-    failureReason = (options?.failureReason || '').trim().slice(0, 300);
-    if (failureReason.length < 3) {
-      return { ok: false, error: 'Please enter a failure reason (at least 3 characters).' };
-    }
-  }
-  if (nextStatus === 'Returned') {
-    returnReason = (options?.returnReason || options?.note || 'Returned to hub').trim().slice(0, 300);
-  }
+  const { rejectionReason, failureReason, returnReason } = inputCheck;
 
   const nowIso = new Date().toISOString();
   const partnerRef = doc(db, 'delivery_partners', currentUser.uid);
   const assignmentRef = doc(db, 'delivery_assignments', assignment.id);
+  const orderRef = doc(db, 'orders', assignment.orderId);
+  const trackingRef = doc(db, 'tracking', assignment.trackingNumber);
+  const lookupRef = doc(db, 'customer_order_lookup', assignment.trackingNumber);
+  const accessRef = assignment.orderAccessId
+    ? doc(db, 'customer_order_access', assignment.orderAccessId)
+    : null;
+  const historyRef = doc(db, 'order_status_history', makeId('hist'));
+
+  // Probe whether this partner has read access to orders/{orderId} (new assignments store deliveryAssignmentId on order)
+  let canSyncOrderDoc = false;
+  try {
+    const orderProbe = await getDoc(orderRef);
+    canSyncOrderDoc = orderProbe.exists();
+  } catch {
+    canSyncOrderDoc = false;
+  }
 
   try {
     await runTransaction(db, async (tx) => {
-      // 1. Verify authenticated Delivery Partner account & unique Delivery Boy ID
+      // 1. ALL READS FIRST (Firestore transaction requirement)
       const partnerSnap = await tx.get(partnerRef);
+      const latestSnap = await tx.get(assignmentRef);
+      const trackingSnap = await tx.get(trackingRef);
+      const lookupSnap = await tx.get(lookupRef);
+      const orderSnap = canSyncOrderDoc ? await tx.get(orderRef) : null;
+      const accessSnap = accessRef ? await tx.get(accessRef) : null;
+
+      // 2. Verify authenticated Delivery Partner account & unique Delivery Boy ID
       if (!partnerSnap.exists()) {
         throw new DeliveryBusinessError('Delivery partner profile not found for this account.');
       }
@@ -452,15 +668,15 @@ export async function updateDeliveryAssignmentStatus(
             : 'Your Delivery Partner account is not approved for order updates.'
         );
       }
-      const partnerCode = (partnerData.partnerCode || '').trim();
-      if (!partnerCode) {
+      const rawPartnerCode = typeof partnerData.partnerCode === 'string' ? partnerData.partnerCode : '';
+      const partnerCode = rawPartnerCode.trim().toUpperCase();
+      if (!partnerCode || partnerCode.length < 3) {
         throw new DeliveryBusinessError(
           'Your unique Delivery Boy ID is missing. Contact Admin to re-approve your account.'
         );
       }
 
-      // 2. Re-read live assignment atomically to prevent race conditions / double acceptance
-      const latestSnap = await tx.get(assignmentRef);
+      // 3. Re-read live assignment atomically to prevent race conditions / unauthorized edits
       if (!latestSnap.exists()) {
         throw new DeliveryBusinessError('This delivery assignment no longer exists.');
       }
@@ -468,18 +684,30 @@ export async function updateDeliveryAssignmentStatus(
 
       if (latest.partnerId !== currentUser.uid) {
         throw new DeliveryBusinessError(
-          'This order is already assigned to another delivery partner.'
+          'This order is assigned to a different Delivery Partner account. Ask Admin to reassign this order.'
         );
       }
-      if (latest.partnerCode && latest.partnerCode !== partnerCode) {
+      const latestCode = typeof latest.partnerCode === 'string' ? latest.partnerCode.trim().toUpperCase() : '';
+      if (latestCode && latestCode !== partnerCode) {
         throw new DeliveryBusinessError(
-          'Your Delivery Boy ID does not match the partner assigned to this order.'
+          `Order Delivery Boy ID (${latestCode}) does not match your account Delivery Boy ID (${partnerCode}). Ask Admin to reassign this order.`
         );
       }
 
       const currentStatus = latest.status;
 
-      // 3. Enforce exact status transition rules with clear messages
+      // Re-verify mandatory COD collection against live Firestore paymentMethod/orderTotal
+      const liveInputCheck = validateDeliveryStatusInput(
+        nextStatus,
+        options,
+        latest.paymentMethod,
+        latest.orderTotal
+      );
+      if (!liveInputCheck.ok) {
+        throw new DeliveryBusinessError(liveInputCheck.error || 'Invalid status update input.');
+      }
+
+      // 4. Enforce exact status transition rules with clear messages
       if (nextStatus === 'Accepted') {
         if (currentStatus === 'Accepted') {
           throw new DeliveryBusinessError('This order has already been accepted.');
@@ -523,7 +751,7 @@ export async function updateDeliveryAssignmentStatus(
         }
       }
 
-      // 4. Build clean Firestore payload (NO undefined fields allowed!)
+      // 5. Build clean Firestore assignment payload (NO undefined fields allowed!)
       const payload: Record<string, unknown> = {
         status: nextStatus,
         updatedAt: serverTimestamp(),
@@ -532,16 +760,38 @@ export async function updateDeliveryAssignmentStatus(
       if (nextStatus === 'Accepted') {
         payload.acceptedAt = serverTimestamp();
         payload.acceptedByPartnerId = currentUser.uid;
-        payload.acceptedByPartnerCode = partnerCode;
+        payload.acceptedByPartnerCode = rawPartnerCode.trim();
+      }
+      if (nextStatus === 'Picked Up') {
+        payload.pickedUpAt = serverTimestamp();
+      }
+      if (nextStatus === 'Out for Delivery') {
+        payload.outForDeliveryAt = serverTimestamp();
       }
       if (nextStatus === 'Rejected') {
         payload.rejectionReason = rejectionReason;
       }
       if (nextStatus === 'Failed') {
         payload.failureReason = failureReason;
+        payload.failedAt = serverTimestamp();
       }
       if (nextStatus === 'Returned') {
         payload.returnReason = returnReason;
+        payload.returnedAt = serverTimestamp();
+      }
+      // Clean up accidental null optional string fields on legacy assignments so rules pass
+      const latestRaw = latest as Record<string, unknown>;
+      if (latestRaw.rejectionReason === null && payload.rejectionReason === undefined) {
+        payload.rejectionReason = '';
+      }
+      if (latestRaw.failureReason === null && payload.failureReason === undefined) {
+        payload.failureReason = '';
+      }
+      if (latestRaw.returnReason === null && payload.returnReason === undefined) {
+        payload.returnReason = '';
+      }
+      if (latestRaw.deliveryProofUrl === null && payload.deliveryProofUrl === undefined) {
+        payload.deliveryProofUrl = '';
       }
       if (options?.deliveryProofUrl) {
         payload.deliveryProofUrl = options.deliveryProofUrl;
@@ -560,31 +810,213 @@ export async function updateDeliveryAssignmentStatus(
         }
         payload.otpVerified = true;
         payload.otpVerifiedAt = serverTimestamp();
+        payload.deliveredAt = serverTimestamp();
+        if (latest.paymentMethod === 'COD') {
+          payload.codCollected = true;
+          payload.codCollectedAmount = latest.orderTotal;
+          payload.codCollectedAt = serverTimestamp();
+        }
       }
 
+      const partnerLabel = `${partnerData.fullName} (${partnerCode})`.slice(0, 100);
       const rawNote = (
-        rejectionReason ||
-        failureReason ||
-        returnReason ||
-        options?.note ||
-        (nextStatus === 'Accepted'
+        rejectionReason
+          ? `Rejected by ${partnerCode}: ${rejectionReason}`
+          : failureReason
+          ? `Failed delivery (${partnerCode}): ${failureReason}`
+          : returnReason
+          ? `Returned (${partnerCode}): ${returnReason}`
+          : options?.note
+          ? options.note
+          : nextStatus === 'Accepted'
           ? `Accepted by ${partnerCode}`
+          : nextStatus === 'Picked Up'
+          ? `Picked up by ${partnerCode}`
+          : nextStatus === 'Out for Delivery'
+          ? `Out for delivery with ${partnerCode}`
           : nextStatus === 'Delivered'
-          ? 'OTP verified & handed over'
-          : '')
-      ).trim();
+          ? latest.paymentMethod === 'COD'
+            ? `Delivered by ${partnerCode} · OTP verified · COD collected (${latest.orderTotal})`
+            : `Delivered by ${partnerCode} · OTP verified`
+          : ''
+      )
+        .trim()
+        .slice(0, 300);
 
       const nextEntry: DeliveryTimelineEntry = {
         status: nextStatus,
         at: nowIso,
       };
       if (rawNote) {
-        nextEntry.note = rawNote.slice(0, 300);
+        nextEntry.note = rawNote;
       }
 
       payload.timeline = [...sanitizeTimeline(latest.timeline), nextEntry].slice(-40);
 
+      // 6. ALL WRITES (atomic cross-collection sync)
       tx.update(assignmentRef, payload);
+
+      const canUpdateCodPayment = (docPaymentMethod: unknown, docPaymentStatus: unknown): string => {
+        if (
+          nextStatus === 'Delivered' &&
+          docPaymentMethod === 'COD' &&
+          typeof docPaymentStatus === 'string'
+        ) {
+          return 'verified';
+        }
+        return typeof docPaymentStatus === 'string' ? docPaymentStatus : 'awaiting_verification';
+      };
+
+      const appendHistoryStep = (existingHistory: unknown, status: OrderStatus): TrackingStatusStep[] => {
+        const entry: TrackingStatusStep = { status, at: nowIso };
+        if (rawNote) entry.note = rawNote;
+        return [...sanitizeStatusHistory(existingHistory), entry].slice(-30);
+      };
+
+      let historyOrderStatus: OrderStatus = mapDeliveryStatusToOrderStatus(nextStatus, 'Processing');
+      let historySellerIds: string[] = [];
+
+      if (trackingSnap.exists()) {
+        const trk = trackingSnap.data() as Record<string, unknown>;
+        const trkStatus = String(trk.status || '');
+        if (Array.isArray(trk.sellerIds)) {
+          historySellerIds = trk.sellerIds.filter((s): s is string => typeof s === 'string' && s.trim().length > 0);
+        }
+        const canBindAssignment =
+          !trk.deliveryAssignmentId || trk.deliveryAssignmentId === assignment.id;
+        const idsMatch =
+          trk.orderId === latest.orderId && trk.trackingNumber === latest.trackingNumber;
+        const codTotalMatches =
+          nextStatus !== 'Delivered' ||
+          trk.paymentMethod !== 'COD' ||
+          Math.abs((Number(trk.total) || 0) - (Number(latest.orderTotal) || 0)) < 0.01;
+        if (!isTerminalOrderStatusValue(trkStatus) && canBindAssignment && idsMatch && codTotalMatches) {
+          const nextTrkStatus = resolveSyncedOrderStatus(nextStatus, trkStatus);
+          historyOrderStatus = normalizeOrderStatus(nextTrkStatus);
+          const trkPatch: Record<string, unknown> = {
+            status: nextTrkStatus,
+            paymentStatus: canUpdateCodPayment(trk.paymentMethod, trk.paymentStatus),
+            deliveryPartner: partnerLabel,
+            deliveryAssignmentId: assignment.id,
+            statusHistory: appendHistoryStep(trk.statusHistory, normalizeOrderStatus(nextTrkStatus)),
+            updatedAt: serverTimestamp(),
+          };
+          if (nextTrkStatus === 'Delivered') trkPatch.deliveredAt = serverTimestamp();
+          tx.update(trackingRef, trkPatch);
+        }
+      }
+
+      if (lookupSnap.exists()) {
+        const lkp = lookupSnap.data() as Record<string, unknown>;
+        const lkpStatus = String(lkp.status || '');
+        if (!historySellerIds.length && Array.isArray(lkp.sellerIds)) {
+          historySellerIds = lkp.sellerIds.filter((s): s is string => typeof s === 'string' && s.trim().length > 0);
+        }
+        const canBindAssignment =
+          !lkp.deliveryAssignmentId || lkp.deliveryAssignmentId === assignment.id;
+        const idsMatch =
+          lkp.orderId === latest.orderId && lkp.trackingNumber === latest.trackingNumber;
+        const codTotalMatches =
+          nextStatus !== 'Delivered' ||
+          lkp.paymentMethod !== 'COD' ||
+          Math.abs((Number(lkp.total) || 0) - (Number(latest.orderTotal) || 0)) < 0.01;
+        if (!isTerminalOrderStatusValue(lkpStatus) && canBindAssignment && idsMatch && codTotalMatches) {
+          const nextLkpStatus = resolveSyncedOrderStatus(nextStatus, lkpStatus);
+          const lkpPatch: Record<string, unknown> = {
+            status: nextLkpStatus,
+            paymentStatus: canUpdateCodPayment(lkp.paymentMethod, lkp.paymentStatus),
+            deliveryPartner: partnerLabel,
+            deliveryAssignmentId: assignment.id,
+            statusHistory: appendHistoryStep(lkp.statusHistory, normalizeOrderStatus(nextLkpStatus)),
+            updatedAt: serverTimestamp(),
+          };
+          if (nextLkpStatus === 'Delivered') lkpPatch.deliveredAt = serverTimestamp();
+          tx.update(lookupRef, lkpPatch);
+        }
+      }
+
+      if (accessSnap && accessSnap.exists()) {
+        const acc = accessSnap.data() as Record<string, unknown>;
+        const accStatus = String(acc.status || '');
+        const canBindAssignment =
+          !acc.deliveryAssignmentId || acc.deliveryAssignmentId === assignment.id;
+        const idsMatch =
+          acc.orderId === latest.orderId && acc.trackingNumber === latest.trackingNumber;
+        const codTotalMatches =
+          nextStatus !== 'Delivered' ||
+          acc.paymentMethod !== 'COD' ||
+          Math.abs((Number(acc.total) || 0) - (Number(latest.orderTotal) || 0)) < 0.01;
+        if (!isTerminalOrderStatusValue(accStatus) && canBindAssignment && idsMatch && codTotalMatches && accessRef) {
+          const nextAccStatus = resolveSyncedOrderStatus(nextStatus, accStatus);
+          const accPatch: Record<string, unknown> = {
+            status: nextAccStatus,
+            paymentStatus: canUpdateCodPayment(acc.paymentMethod, acc.paymentStatus),
+            deliveryPartner: partnerLabel,
+            deliveryAssignmentId: assignment.id,
+            statusHistory: appendHistoryStep(acc.statusHistory, normalizeOrderStatus(nextAccStatus)),
+            updatedAt: serverTimestamp(),
+          };
+          if (nextAccStatus === 'Delivered') accPatch.deliveredAt = serverTimestamp();
+          tx.update(accessRef, accPatch);
+        }
+      }
+
+      if (orderSnap && orderSnap.exists()) {
+        const ord = orderSnap.data() as Record<string, unknown>;
+        const ordStatus = String(ord.status || '');
+        if (!historySellerIds.length && Array.isArray(ord.sellerIds)) {
+          historySellerIds = ord.sellerIds.filter((s): s is string => typeof s === 'string' && s.trim().length > 0);
+        }
+        const canBindAssignment =
+          !ord.deliveryAssignmentId || ord.deliveryAssignmentId === assignment.id;
+        const idsMatch =
+          ord.orderId === latest.orderId && ord.trackingNumber === latest.trackingNumber;
+        const codTotalMatches =
+          nextStatus !== 'Delivered' ||
+          ord.paymentMethod !== 'COD' ||
+          Math.abs((Number(ord.total) || 0) - (Number(latest.orderTotal) || 0)) < 0.01;
+        if (!isTerminalOrderStatusValue(ordStatus) && canBindAssignment && idsMatch && codTotalMatches) {
+          const nextOrdStatus = resolveSyncedOrderStatus(nextStatus, ordStatus);
+          historyOrderStatus = normalizeOrderStatus(nextOrdStatus);
+          const ordPatch: Record<string, unknown> = {
+            status: nextOrdStatus,
+            paymentStatus: canUpdateCodPayment(ord.paymentMethod, ord.paymentStatus),
+            deliveryPartner: partnerLabel,
+            deliveryAssignmentId: assignment.id,
+            updatedAt: serverTimestamp(),
+          };
+          if (rawNote) ordPatch.deliveryNotes = rawNote;
+          if (nextOrdStatus === 'Delivered') ordPatch.deliveredAt = serverTimestamp();
+          tx.update(orderRef, ordPatch);
+        }
+      }
+
+      if (historySellerIds.length > 0) {
+        const histPayload: Record<string, unknown> = {
+          orderId: latest.orderId,
+          trackingNumber: latest.trackingNumber,
+          sellerIds: historySellerIds.slice(0, 20),
+          status: historyOrderStatus,
+          updatedByUid: currentUser.uid,
+          updatedByRole: 'courier',
+          deliveryAssignmentId: assignment.id,
+          createdAt: serverTimestamp(),
+        };
+        if (rawNote) histPayload.note = rawNote;
+        tx.set(historyRef, histPayload);
+      }
+
+      // 7. Calculate & persist delivery earnings STRICTLY after successful Delivered status
+      if (nextStatus === 'Delivered') {
+        const commission = roundMoney(Number(latest.commissionAmount) || 0);
+        tx.update(partnerRef, {
+          completedDeliveries: (Number(partnerData.completedDeliveries) || 0) + 1,
+          totalEarnings: roundMoney((Number(partnerData.totalEarnings) || 0) + commission),
+          walletBalance: roundMoney((Number(partnerData.walletBalance) || 0) + commission),
+          lastCompletedAssignmentId: assignment.id,
+          updatedAt: serverTimestamp(),
+        });
+      }
     });
 
     return { ok: true };
@@ -595,10 +1027,43 @@ export async function updateDeliveryAssignmentStatus(
     const code = (err as { code?: string })?.code || '';
     const message = err instanceof Error ? err.message : String(err);
     if (code === 'permission-denied') {
+      // Non-sensitive diagnostic check (never logs tokens, passwords, or secrets)
+      let diag =
+        'Permission denied by database security rules. Verify your Delivery Partner account is approved and this order is assigned to your Delivery Boy ID.';
+      try {
+        const [pCheck, aCheck] = await Promise.all([
+          getDocFromServer(partnerRef),
+          getDocFromServer(assignmentRef),
+        ]);
+        if (!pCheck.exists()) {
+          diag = 'Permission denied: No Delivery Partner profile found for this signed-in account.';
+        } else {
+          const pData = pCheck.data() as DeliveryPartnerProfile;
+          const pCode = (pData.partnerCode || '').trim().toUpperCase();
+          if (pData.status !== 'approved') {
+            diag = `Permission denied: Your Delivery Partner status is "${pData.status}", not "approved".`;
+          } else if (!pCode) {
+            diag = 'Permission denied: Your account is missing a Delivery Boy ID. Ask Admin to re-approve your account.';
+          } else if (!aCheck.exists()) {
+            diag = 'Permission denied: This order assignment no longer exists or is no longer assigned to you.';
+          } else {
+            const aData = aCheck.data() as DeliveryAssignment;
+            const aCode = (aData.partnerCode || '').trim().toUpperCase();
+            if (aData.partnerId !== currentUser.uid) {
+              diag = 'Permission denied: This order is assigned to a different Delivery Partner UID. Ask Admin to reassign it.';
+            } else if (aCode && aCode !== pCode) {
+              diag = `Permission denied: Order Delivery Boy ID (${aCode}) does not match your account Delivery Boy ID (${pCode}). Ask Admin to reassign it.`;
+            } else {
+              diag = `Permission denied while updating ${assignment.trackingNumber} (${aData.status} → ${nextStatus}). Your account (${pCode}) is approved and assigned; ensure the latest Firestore rules are published and sync records match.`;
+            }
+          }
+        }
+      } catch {
+        // Keep clear default message if read-only diagnostic itself is denied
+      }
       return {
         ok: false,
-        error:
-          'Permission denied by database security rules. Verify your Delivery Partner account is approved and this order is assigned to your Delivery Boy ID.',
+        error: diag,
         refreshRequired: true,
       };
     }
@@ -743,7 +1208,7 @@ export async function approveDeliveryPartnerAdmin(
   partner: DeliveryPartnerProfile,
   commissionPerDelivery: number
 ): Promise<string> {
-  const code = partner.partnerCode || generateDeliveryPartnerCode();
+  const code = (partner.partnerCode || generateDeliveryPartnerCode()).trim().toUpperCase();
   const batch = writeBatch(db);
   batch.update(doc(db, 'delivery_partners', partner.uid), {
     status: 'approved',
@@ -826,13 +1291,15 @@ export async function assignOrderToPartnerAdmin(
   const otp = generateDeliveryOtp();
   const sellerNames = Array.from(new Set(order.items.map((i) => i.sellerName))).join(', ');
   const nowIso = new Date().toISOString();
+  const normalizedPartnerCode = (partner.partnerCode || '').trim().toUpperCase();
+  const partnerLabel = `${partner.fullName} (${normalizedPartnerCode})`.trim().slice(0, 100);
 
-  const data = {
+  const data: Record<string, unknown> = {
     assignmentId,
     orderId: order.orderId,
     trackingNumber: order.trackingNumber,
     partnerId: partner.uid,
-    partnerCode: partner.partnerCode || '',
+    partnerCode: normalizedPartnerCode,
     partnerName: partner.fullName,
     status: 'Assigned' as DeliveryAssignmentStatus,
     customerName: order.customerName,
@@ -850,8 +1317,24 @@ export async function assignOrderToPartnerAdmin(
     deliveryOtp: otp,
     otpVerified: false,
     assignedBy: adminEmail.slice(0, 200),
-    timeline: [{ status: 'Assigned' as DeliveryAssignmentStatus, note: `Assigned to ${partner.fullName}`, at: nowIso }],
+    timeline: [
+      {
+        status: 'Assigned' as DeliveryAssignmentStatus,
+        note: `Assigned to ${partnerLabel}`,
+        at: nowIso,
+      },
+    ],
     createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (order.cancelAccessId) {
+    data.orderAccessId = order.cancelAccessId;
+  }
+
+  const orderSyncPatch = {
+    deliveryAssignmentId: assignmentId,
+    deliveryPartner: partnerLabel,
+    carrierTrackingCode: (partner.partnerCode || '').slice(0, 80),
     updatedAt: serverTimestamp(),
   };
 
@@ -861,12 +1344,21 @@ export async function assignOrderToPartnerAdmin(
     trackingNumber: order.trackingNumber,
     otp,
     partnerName: partner.fullName,
-    partnerCode: partner.partnerCode || '',
+    partnerCode: normalizedPartnerCode,
     updatedAt: serverTimestamp(),
   });
+  batch.update(doc(db, 'orders', order.orderId), {
+    ...orderSyncPatch,
+    deliveryNotes: `Assigned to ${partnerLabel}`.slice(0, 300),
+  });
+  batch.update(doc(db, 'tracking', order.trackingNumber), orderSyncPatch);
+  batch.update(doc(db, 'customer_order_lookup', order.trackingNumber), orderSyncPatch);
+  if (order.cancelAccessId) {
+    batch.update(doc(db, 'customer_order_access', order.cancelAccessId), orderSyncPatch);
+  }
   await batch.commit();
 
-  return { ...data, id: assignmentId };
+  return { ...(data as Omit<DeliveryAssignment, 'id'>), id: assignmentId };
 }
 
 export async function reassignDeliveryAssignmentAdmin(
@@ -876,24 +1368,43 @@ export async function reassignDeliveryAssignmentAdmin(
 ): Promise<void> {
   const otp = generateDeliveryOtp();
   const nowIso = new Date().toISOString();
+  const normalizedNewCode = (newPartner.partnerCode || '').trim().toUpperCase();
+  const partnerLabel = `${newPartner.fullName} (${normalizedNewCode})`.trim().slice(0, 100);
+  const orderSyncPatch = {
+    deliveryAssignmentId: assignment.id,
+    deliveryPartner: partnerLabel,
+    carrierTrackingCode: normalizedNewCode.slice(0, 80),
+    updatedAt: serverTimestamp(),
+  };
+
   const batch = writeBatch(db);
   batch.update(doc(db, 'delivery_assignments', assignment.id), {
     partnerId: newPartner.uid,
-    partnerCode: newPartner.partnerCode || '',
+    partnerCode: normalizedNewCode,
     partnerName: newPartner.fullName,
     status: 'Assigned',
     commissionAmount: newPartner.commissionPerDelivery || assignment.commissionAmount || 40,
     deliveryOtp: otp,
     otpVerified: false,
+    otpVerifiedAt: deleteField(),
     acceptedAt: deleteField(),
     acceptedByPartnerId: deleteField(),
     acceptedByPartnerCode: deleteField(),
+    pickedUpAt: deleteField(),
+    outForDeliveryAt: deleteField(),
+    deliveredAt: deleteField(),
+    failedAt: deleteField(),
+    returnedAt: deleteField(),
+    codCollected: deleteField(),
+    codCollectedAmount: deleteField(),
+    codCollectedAt: deleteField(),
     rejectionReason: '',
     failureReason: '',
+    returnReason: '',
     assignedBy: adminEmail.slice(0, 200),
     timeline: [
       ...sanitizeTimeline(assignment.timeline),
-      { status: 'Assigned', note: `Reassigned to ${newPartner.fullName}`, at: nowIso },
+      { status: 'Assigned', note: `Reassigned to ${partnerLabel}`, at: nowIso },
     ].slice(-40),
     updatedAt: serverTimestamp(),
   });
@@ -901,9 +1412,18 @@ export async function reassignDeliveryAssignmentAdmin(
     trackingNumber: assignment.trackingNumber,
     otp,
     partnerName: newPartner.fullName,
-    partnerCode: newPartner.partnerCode || '',
+    partnerCode: normalizedNewCode,
     updatedAt: serverTimestamp(),
   });
+  batch.update(doc(db, 'orders', assignment.orderId), {
+    ...orderSyncPatch,
+    deliveryNotes: `Reassigned to ${partnerLabel}`.slice(0, 300),
+  });
+  batch.update(doc(db, 'tracking', assignment.trackingNumber), orderSyncPatch);
+  batch.update(doc(db, 'customer_order_lookup', assignment.trackingNumber), orderSyncPatch);
+  if (assignment.orderAccessId) {
+    batch.update(doc(db, 'customer_order_access', assignment.orderAccessId), orderSyncPatch);
+  }
   await batch.commit();
 }
 

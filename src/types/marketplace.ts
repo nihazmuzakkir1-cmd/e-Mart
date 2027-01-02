@@ -410,6 +410,7 @@ export interface OrderStatusHistoryEntry {
   note?: string;
   updatedByUid?: string;
   updatedByRole: 'system' | 'admin' | 'seller' | 'courier' | 'customer';
+  deliveryAssignmentId?: string;
   createdAt?: unknown;
 }
 
@@ -442,6 +443,7 @@ export interface Order {
   cancelReason?: string;
   deliveryPartner?: string;
   carrierTrackingCode?: string;
+  deliveryAssignmentId?: string;
   deliveryNotes?: string;
   deliveredAt?: unknown;
   createdAt?: unknown;
@@ -479,6 +481,7 @@ export interface TrackingRecord {
   paymentStatus: PaymentStatus;
   deliveryPartner?: string;
   carrierTrackingCode?: string;
+  deliveryAssignmentId?: string;
   city: string;
   state: string;
   total: number;
@@ -513,6 +516,7 @@ export interface CustomerOrderLookup {
   paymentStatus: PaymentStatus;
   deliveryPartner?: string;
   carrierTrackingCode?: string;
+  deliveryAssignmentId?: string;
   city: string;
   state: string;
   total: number;
@@ -1147,6 +1151,7 @@ export interface DeliveryPartnerProfile {
   walletBalance: number;
   totalEarnings: number;
   completedDeliveries: number;
+  lastCompletedAssignmentId?: string;
   approvedAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -1193,6 +1198,7 @@ export interface DeliveryAssignment {
   assignmentId: string;
   orderId: string;
   trackingNumber: string;
+  orderAccessId?: string;
   partnerId: string;
   partnerCode: string;
   partnerName: string;
@@ -1208,6 +1214,9 @@ export interface DeliveryAssignment {
   itemsSummary: string[];
   orderTotal: number;
   paymentMethod: 'UPI' | 'COD';
+  codCollected?: boolean;
+  codCollectedAmount?: number;
+  codCollectedAt?: unknown;
   commissionAmount: number;
   deliveryOtp: string;
   otpVerified: boolean;
@@ -1215,6 +1224,11 @@ export interface DeliveryAssignment {
   acceptedAt?: unknown;
   acceptedByPartnerId?: string;
   acceptedByPartnerCode?: string;
+  pickedUpAt?: unknown;
+  outForDeliveryAt?: unknown;
+  deliveredAt?: unknown;
+  failedAt?: unknown;
+  returnedAt?: unknown;
   deliveryProofUrl?: string;
   rejectionReason?: string;
   failureReason?: string;

@@ -360,7 +360,7 @@ service cloud.firestore {
 
     function isValidOrderShape(data) {
       return data.keys().hasAll(['orderId', 'trackingNumber', 'customerName', 'customerPhone', 'shippingAddress', 'city', 'state', 'postalCode', 'items', 'sellerIds', 'subtotal', 'discountAmount', 'vatRate', 'vatAmount', 'shippingFee', 'total', 'paymentMethod', 'paymentStatus', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orderId', 'trackingNumber', 'cancelAccessId', 'customerName', 'customerEmail', 'customerPhone', 'shippingAddress', 'city', 'state', 'postalCode', 'items', 'sellerIds', 'subtotal', 'discountAmount', 'couponCode', 'vatRate', 'vatAmount', 'shippingFee', 'total', 'paymentMethod', 'paymentStatus', 'upiRef', 'status', 'cancelledBy', 'cancelReason', 'deliveryPartner', 'carrierTrackingCode', 'deliveryNotes', 'deliveredAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'trackingNumber', 'cancelAccessId', 'customerName', 'customerEmail', 'customerPhone', 'shippingAddress', 'city', 'state', 'postalCode', 'items', 'sellerIds', 'subtotal', 'discountAmount', 'couponCode', 'vatRate', 'vatAmount', 'shippingFee', 'total', 'paymentMethod', 'paymentStatus', 'upiRef', 'status', 'cancelledBy', 'cancelReason', 'deliveryPartner', 'carrierTrackingCode', 'deliveryAssignmentId', 'deliveryNotes', 'deliveredAt', 'createdAt', 'updatedAt']) &&
         isValidId(data.orderId) &&
         data.trackingNumber is string && data.trackingNumber.size() >= 6 && data.trackingNumber.size() <= 40 && data.trackingNumber.matches('^[a-zA-Z0-9_\\-]+$') &&
         (!('cancelAccessId' in data) || isSafeStr(data.cancelAccessId, 128)) &&
@@ -388,6 +388,7 @@ service cloud.firestore {
         (!('cancelReason' in data) || isSafeStr(data.cancelReason, 300)) &&
         (!('deliveryPartner' in data) || isSafeStr(data.deliveryPartner, 100)) &&
         (!('carrierTrackingCode' in data) || isSafeStr(data.carrierTrackingCode, 80)) &&
+        (!('deliveryAssignmentId' in data) || isValidId(data.deliveryAssignmentId)) &&
         (!('deliveryNotes' in data) || isSafeStr(data.deliveryNotes, 300)) &&
         (!('deliveredAt' in data) || data.deliveredAt is timestamp) &&
         data.createdAt is timestamp &&
@@ -415,7 +416,7 @@ service cloud.firestore {
 
     function isValidOrderStatusHistory(data) {
       return data.keys().hasAll(['orderId', 'trackingNumber', 'sellerIds', 'status', 'updatedByRole', 'createdAt']) &&
-        data.keys().hasOnly(['orderId', 'trackingNumber', 'sellerIds', 'status', 'note', 'updatedByUid', 'updatedByRole', 'createdAt']) &&
+        data.keys().hasOnly(['orderId', 'trackingNumber', 'sellerIds', 'status', 'note', 'updatedByUid', 'updatedByRole', 'deliveryAssignmentId', 'createdAt']) &&
         isValidId(data.orderId) &&
         isValidId(data.trackingNumber) &&
         data.sellerIds is list && data.sellerIds.size() >= 1 && data.sellerIds.size() <= 20 && data.sellerIds[0] is string &&
@@ -423,12 +424,13 @@ service cloud.firestore {
         (!('note' in data) || isSafeStr(data.note, 300)) &&
         (!('updatedByUid' in data) || isSafeStr(data.updatedByUid, 128)) &&
         data.updatedByRole in ['system', 'admin', 'seller', 'courier', 'customer'] &&
+        (!('deliveryAssignmentId' in data) || isValidId(data.deliveryAssignmentId)) &&
         data.createdAt == request.time;
     }
 
     function isValidTracking(data) {
       return data.keys().hasAll(['trackingNumber', 'orderId', 'sellerIds', 'status', 'paymentMethod', 'paymentStatus', 'city', 'state', 'total', 'itemCount', 'itemsSummary', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['trackingNumber', 'orderId', 'sellerIds', 'status', 'cancelledBy', 'cancelReason', 'paymentMethod', 'paymentStatus', 'deliveryPartner', 'carrierTrackingCode', 'city', 'state', 'total', 'itemCount', 'itemsSummary', 'deliveredAt', 'statusHistory', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['trackingNumber', 'orderId', 'sellerIds', 'status', 'cancelledBy', 'cancelReason', 'paymentMethod', 'paymentStatus', 'deliveryPartner', 'carrierTrackingCode', 'deliveryAssignmentId', 'city', 'state', 'total', 'itemCount', 'itemsSummary', 'deliveredAt', 'statusHistory', 'createdAt', 'updatedAt']) &&
         isValidId(data.trackingNumber) &&
         isValidId(data.orderId) &&
         data.sellerIds is list && data.sellerIds.size() >= 1 && data.sellerIds.size() <= 20 && data.sellerIds[0] is string &&
@@ -439,6 +441,7 @@ service cloud.firestore {
         data.paymentStatus in ['awaiting_verification', 'pending_cod', 'verified', 'failed', 'refunded'] &&
         (!('deliveryPartner' in data) || isSafeStr(data.deliveryPartner, 100)) &&
         (!('carrierTrackingCode' in data) || isSafeStr(data.carrierTrackingCode, 80)) &&
+        (!('deliveryAssignmentId' in data) || isValidId(data.deliveryAssignmentId)) &&
         isSafeStr(data.city, 80) &&
         isSafeStr(data.state, 80) &&
         data.total is number && data.total >= 0 &&
@@ -452,7 +455,7 @@ service cloud.firestore {
 
     function isValidCustomerOrderLookup(data) {
       return data.keys().hasAll(['trackingNumber', 'orderId', 'phoneLast4', 'sellerIds', 'status', 'paymentMethod', 'paymentStatus', 'city', 'state', 'total', 'items', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['trackingNumber', 'orderId', 'phoneLast4', 'sellerIds', 'status', 'cancelledBy', 'cancelReason', 'paymentMethod', 'paymentStatus', 'deliveryPartner', 'carrierTrackingCode', 'city', 'state', 'total', 'items', 'deliveredAt', 'statusHistory', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['trackingNumber', 'orderId', 'phoneLast4', 'sellerIds', 'status', 'cancelledBy', 'cancelReason', 'paymentMethod', 'paymentStatus', 'deliveryPartner', 'carrierTrackingCode', 'deliveryAssignmentId', 'city', 'state', 'total', 'items', 'deliveredAt', 'statusHistory', 'createdAt', 'updatedAt']) &&
         isValidId(data.trackingNumber) &&
         isValidId(data.orderId) &&
         isSafeStr(data.phoneLast4, 8) &&
@@ -464,6 +467,7 @@ service cloud.firestore {
         data.paymentStatus in ['awaiting_verification', 'pending_cod', 'verified', 'failed', 'refunded'] &&
         (!('deliveryPartner' in data) || isSafeStr(data.deliveryPartner, 100)) &&
         (!('carrierTrackingCode' in data) || isSafeStr(data.carrierTrackingCode, 80)) &&
+        (!('deliveryAssignmentId' in data) || isValidId(data.deliveryAssignmentId)) &&
         isSafeStr(data.city, 80) &&
         isSafeStr(data.state, 80) &&
         data.total is number && data.total >= 0 &&
@@ -476,7 +480,7 @@ service cloud.firestore {
 
     function isValidCustomerOrderAccess(data) {
       return data.keys().hasAll(['accessId', 'orderId', 'trackingNumber', 'phoneLast4', 'sellerIds', 'status', 'paymentMethod', 'paymentStatus', 'city', 'state', 'subtotal', 'discountAmount', 'vatAmount', 'shippingFee', 'total', 'items', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['accessId', 'orderId', 'trackingNumber', 'phoneLast4', 'sellerIds', 'status', 'cancelledBy', 'cancelReason', 'paymentMethod', 'paymentStatus', 'deliveryPartner', 'carrierTrackingCode', 'city', 'state', 'postalCode', 'subtotal', 'discountAmount', 'vatAmount', 'shippingFee', 'total', 'items', 'deliveredAt', 'statusHistory', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['accessId', 'orderId', 'trackingNumber', 'phoneLast4', 'sellerIds', 'status', 'cancelledBy', 'cancelReason', 'paymentMethod', 'paymentStatus', 'deliveryPartner', 'carrierTrackingCode', 'deliveryAssignmentId', 'city', 'state', 'postalCode', 'subtotal', 'discountAmount', 'vatAmount', 'shippingFee', 'total', 'items', 'deliveredAt', 'statusHistory', 'createdAt', 'updatedAt']) &&
         isValidId(data.accessId) &&
         isValidId(data.orderId) &&
         isValidId(data.trackingNumber) &&
@@ -489,6 +493,7 @@ service cloud.firestore {
         data.paymentStatus in ['awaiting_verification', 'pending_cod', 'verified', 'failed', 'refunded'] &&
         (!('deliveryPartner' in data) || isSafeStr(data.deliveryPartner, 100)) &&
         (!('carrierTrackingCode' in data) || isSafeStr(data.carrierTrackingCode, 80)) &&
+        (!('deliveryAssignmentId' in data) || isValidId(data.deliveryAssignmentId)) &&
         isSafeStr(data.city, 80) &&
         isSafeStr(data.state, 80) &&
         (!('postalCode' in data) || isSafeStr(data.postalCode, 20)) &&
@@ -921,7 +926,18 @@ service cloud.firestore {
     }
 
     match /orders/{orderId} {
-      allow get: if isValidId(orderId) && (isAdmin() || isSellerOfOrder(existing()));
+      allow get: if isValidId(orderId) && (
+        isAdmin() ||
+        isSellerOfOrder(existing()) ||
+        (
+          isApprovedDeliveryPartner() &&
+          ('deliveryAssignmentId' in existing()) &&
+          isValidId(existing().deliveryAssignmentId) &&
+          exists(/databases/$(database)/documents/delivery_assignments/$(existing().deliveryAssignmentId)) &&
+          get(/databases/$(database)/documents/delivery_assignments/$(existing().deliveryAssignmentId)).data.partnerId == request.auth.uid &&
+          get(/databases/$(database)/documents/delivery_assignments/$(existing().deliveryAssignmentId)).data.orderId == orderId
+        )
+      );
       allow list: if isAdmin() || (isSignedIn() && request.auth.uid in resource.data.sellerIds);
       allow create: if isValidId(orderId) &&
         isValidOrderShape(incoming()) &&
@@ -962,6 +978,17 @@ service cloud.firestore {
             getAfter(/databases/$(database)/documents/customer_order_access/$(existing().cancelAccessId)).data.status == 'Cancel Order' &&
             getAfter(/databases/$(database)/documents/customer_order_access/$(existing().cancelAccessId)).data.cancelledBy == 'customer' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelledBy', 'cancelReason', 'updatedAt']) &&
+            incoming().updatedAt == request.time
+          ) ||
+          (
+            !isTerminalOrderStatus(existing().status) &&
+            ('deliveryAssignmentId' in incoming()) &&
+            (!('deliveryAssignmentId' in existing()) || existing().deliveryAssignmentId == incoming().deliveryAssignmentId) &&
+            isAuthorizedDeliveryAssignmentSync(incoming().deliveryAssignmentId, existing().orderId, existing().trackingNumber) &&
+            incoming().status == expectedOrderStatusForDelivery(getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().deliveryAssignmentId)).data.status, existing().status) &&
+            isValidPartnerOrderPaymentUpdate(existing(), incoming(), getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().deliveryAssignmentId)).data) &&
+            (incoming().status != 'Delivered' || incoming().deliveredAt == request.time) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'deliveryPartner', 'deliveryNotes', 'deliveredAt', 'deliveryAssignmentId', 'updatedAt']) &&
             incoming().updatedAt == request.time
           )
         );
@@ -1023,6 +1050,12 @@ service cloud.firestore {
             incoming().updatedByRole == 'customer' &&
             getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.status == 'Cancel Order' &&
             getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.cancelledBy == 'customer'
+          ) ||
+          (
+            incoming().updatedByRole == 'courier' &&
+            incoming().updatedByUid == request.auth.uid &&
+            ('deliveryAssignmentId' in incoming()) &&
+            isAuthorizedDeliveryAssignmentSync(incoming().deliveryAssignmentId, incoming().orderId, incoming().trackingNumber)
           )
         );
       allow update, delete: if false; // Immutable status history
@@ -1064,6 +1097,17 @@ service cloud.firestore {
             getAfter(/databases/$(database)/documents/orders/$(existing().orderId)).data.status == 'Cancel Order' &&
             getAfter(/databases/$(database)/documents/orders/$(existing().orderId)).data.cancelledBy == 'customer' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelledBy', 'cancelReason', 'statusHistory', 'updatedAt']) &&
+            incoming().updatedAt == request.time
+          ) ||
+          (
+            !isTerminalOrderStatus(existing().status) &&
+            ('deliveryAssignmentId' in incoming()) &&
+            (!('deliveryAssignmentId' in existing()) || existing().deliveryAssignmentId == incoming().deliveryAssignmentId) &&
+            isAuthorizedDeliveryAssignmentSync(incoming().deliveryAssignmentId, existing().orderId, existing().trackingNumber) &&
+            incoming().status == expectedOrderStatusForDelivery(getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().deliveryAssignmentId)).data.status, existing().status) &&
+            isValidPartnerOrderPaymentUpdate(existing(), incoming(), getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().deliveryAssignmentId)).data) &&
+            (incoming().status != 'Delivered' || incoming().deliveredAt == request.time) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'deliveryPartner', 'deliveryAssignmentId', 'deliveredAt', 'statusHistory', 'updatedAt']) &&
             incoming().updatedAt == request.time
           )
         );
@@ -1108,6 +1152,17 @@ service cloud.firestore {
             getAfter(/databases/$(database)/documents/orders/$(existing().orderId)).data.cancelledBy == 'customer' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelledBy', 'cancelReason', 'statusHistory', 'updatedAt']) &&
             incoming().updatedAt == request.time
+          ) ||
+          (
+            !isTerminalOrderStatus(existing().status) &&
+            ('deliveryAssignmentId' in incoming()) &&
+            (!('deliveryAssignmentId' in existing()) || existing().deliveryAssignmentId == incoming().deliveryAssignmentId) &&
+            isAuthorizedDeliveryAssignmentSync(incoming().deliveryAssignmentId, existing().orderId, existing().trackingNumber) &&
+            incoming().status == expectedOrderStatusForDelivery(getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().deliveryAssignmentId)).data.status, existing().status) &&
+            isValidPartnerOrderPaymentUpdate(existing(), incoming(), getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().deliveryAssignmentId)).data) &&
+            (incoming().status != 'Delivered' || incoming().deliveredAt == request.time) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'deliveryPartner', 'deliveryAssignmentId', 'deliveredAt', 'statusHistory', 'updatedAt']) &&
+            incoming().updatedAt == request.time
           )
         );
       allow delete: if isValidId(trackingNumber) && isAdmin();
@@ -1150,6 +1205,17 @@ service cloud.firestore {
             incoming().status == 'Cancel Order' &&
             incoming().cancelledBy == 'customer' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelledBy', 'cancelReason', 'statusHistory', 'updatedAt']) &&
+            incoming().updatedAt == request.time
+          ) ||
+          (
+            !isTerminalOrderStatus(existing().status) &&
+            ('deliveryAssignmentId' in incoming()) &&
+            (!('deliveryAssignmentId' in existing()) || existing().deliveryAssignmentId == incoming().deliveryAssignmentId) &&
+            isAuthorizedDeliveryAssignmentSync(incoming().deliveryAssignmentId, existing().orderId, existing().trackingNumber) &&
+            incoming().status == expectedOrderStatusForDelivery(getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().deliveryAssignmentId)).data.status, existing().status) &&
+            isValidPartnerOrderPaymentUpdate(existing(), incoming(), getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().deliveryAssignmentId)).data) &&
+            (incoming().status != 'Delivered' || incoming().deliveredAt == request.time) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'deliveryPartner', 'deliveryAssignmentId', 'deliveredAt', 'statusHistory', 'updatedAt']) &&
             incoming().updatedAt == request.time
           )
         );
@@ -1474,9 +1540,43 @@ service cloud.firestore {
         (from == 'Failed' && to in ['Out for Delivery', 'Returned']);
     }
 
+    function isAuthorizedDeliveryAssignmentSync(assignmentId, orderId, trackingNumber) {
+      return isApprovedDeliveryPartner() &&
+        isValidId(assignmentId) &&
+        exists(/databases/$(database)/documents/delivery_assignments/$(assignmentId)) &&
+        get(/databases/$(database)/documents/delivery_assignments/$(assignmentId)).data.partnerId == request.auth.uid &&
+        get(/databases/$(database)/documents/delivery_assignments/$(assignmentId)).data.orderId == orderId &&
+        get(/databases/$(database)/documents/delivery_assignments/$(assignmentId)).data.trackingNumber == trackingNumber &&
+        getAfter(/databases/$(database)/documents/delivery_assignments/$(assignmentId)).data.partnerId == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/delivery_assignments/$(assignmentId)).data.updatedAt == request.time &&
+        get(/databases/$(database)/documents/delivery_assignments/$(assignmentId)).data.status != getAfter(/databases/$(database)/documents/delivery_assignments/$(assignmentId)).data.status;
+    }
+
+    function expectedOrderStatusForDelivery(deliveryStatus, currentOrderStatus) {
+      return deliveryStatus == 'Picked Up'
+        ? (currentOrderStatus in ['Pending', 'Order Confirmed', 'Confirmed', 'Processing', 'Ready for Pickup'] ? 'Shipped' : currentOrderStatus)
+        : deliveryStatus == 'Out for Delivery'
+        ? 'Out for Delivery'
+        : deliveryStatus == 'Delivered'
+        ? 'Delivered'
+        : deliveryStatus in ['Failed', 'Returned']
+        ? 'Failed Delivery'
+        : currentOrderStatus;
+    }
+
+    function isValidPartnerOrderPaymentUpdate(prev, next, asgAfter) {
+      return next.paymentStatus == prev.paymentStatus || (
+        prev.paymentMethod == 'COD' &&
+        asgAfter.status == 'Delivered' &&
+        asgAfter.codCollected == true &&
+        math.abs(asgAfter.codCollectedAmount - prev.total) < 0.01 &&
+        next.paymentStatus == 'verified'
+      );
+    }
+
     function isValidDeliveryPartnerDoc(data) {
       return data.keys().hasAll(['uid', 'fullName', 'email', 'phone', 'address', 'vehicleType', 'status', 'isOnline', 'sharingLocation', 'commissionPerDelivery', 'walletBalance', 'totalEarnings', 'completedDeliveries', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'partnerCode', 'fullName', 'email', 'phone', 'address', 'vehicleType', 'vehicleNumber', 'photoUrl', 'status', 'rejectionReason', 'isOnline', 'sharingLocation', 'currentLat', 'currentLng', 'locationUpdatedAt', 'commissionPerDelivery', 'walletBalance', 'totalEarnings', 'completedDeliveries', 'approvedAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'partnerCode', 'fullName', 'email', 'phone', 'address', 'vehicleType', 'vehicleNumber', 'photoUrl', 'status', 'rejectionReason', 'isOnline', 'sharingLocation', 'currentLat', 'currentLng', 'locationUpdatedAt', 'commissionPerDelivery', 'walletBalance', 'totalEarnings', 'completedDeliveries', 'lastCompletedAssignmentId', 'approvedAt', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         (!('partnerCode' in data) || isSafeStr(data.partnerCode, 40)) &&
         data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
@@ -1497,6 +1597,7 @@ service cloud.firestore {
         data.walletBalance is number && data.walletBalance >= 0 &&
         data.totalEarnings is number && data.totalEarnings >= 0 &&
         data.completedDeliveries is number && data.completedDeliveries >= 0 &&
+        (!('lastCompletedAssignmentId' in data) || isValidId(data.lastCompletedAssignmentId)) &&
         (!('approvedAt' in data) || data.approvedAt is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -1540,10 +1641,11 @@ service cloud.firestore {
 
     function isValidDeliveryAssignmentDoc(data) {
       return data.keys().hasAll(['assignmentId', 'orderId', 'trackingNumber', 'partnerId', 'partnerCode', 'partnerName', 'status', 'customerName', 'customerPhone', 'shippingAddress', 'city', 'state', 'postalCode', 'pickupSummary', 'itemCount', 'itemsSummary', 'orderTotal', 'paymentMethod', 'commissionAmount', 'deliveryOtp', 'otpVerified', 'assignedBy', 'timeline', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['assignmentId', 'orderId', 'trackingNumber', 'partnerId', 'partnerCode', 'partnerName', 'status', 'customerName', 'customerPhone', 'shippingAddress', 'city', 'state', 'postalCode', 'pickupSummary', 'itemCount', 'itemsSummary', 'orderTotal', 'paymentMethod', 'commissionAmount', 'deliveryOtp', 'otpVerified', 'otpVerifiedAt', 'acceptedAt', 'acceptedByPartnerId', 'acceptedByPartnerCode', 'deliveryProofUrl', 'rejectionReason', 'failureReason', 'returnReason', 'lastLat', 'lastLng', 'locationUpdatedAt', 'assignedBy', 'timeline', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['assignmentId', 'orderId', 'trackingNumber', 'orderAccessId', 'partnerId', 'partnerCode', 'partnerName', 'status', 'customerName', 'customerPhone', 'shippingAddress', 'city', 'state', 'postalCode', 'pickupSummary', 'itemCount', 'itemsSummary', 'orderTotal', 'paymentMethod', 'codCollected', 'codCollectedAmount', 'codCollectedAt', 'commissionAmount', 'deliveryOtp', 'otpVerified', 'otpVerifiedAt', 'acceptedAt', 'acceptedByPartnerId', 'acceptedByPartnerCode', 'pickedUpAt', 'outForDeliveryAt', 'deliveredAt', 'failedAt', 'returnedAt', 'deliveryProofUrl', 'rejectionReason', 'failureReason', 'returnReason', 'lastLat', 'lastLng', 'locationUpdatedAt', 'assignedBy', 'timeline', 'createdAt', 'updatedAt']) &&
         isValidId(data.assignmentId) &&
         isValidId(data.orderId) &&
         isValidId(data.trackingNumber) &&
+        (!('orderAccessId' in data) || isSafeStr(data.orderAccessId, 128)) &&
         isValidId(data.partnerId) &&
         isSafeStr(data.partnerCode, 40) &&
         isSafeStr(data.partnerName, 120) &&
@@ -1559,6 +1661,9 @@ service cloud.firestore {
         data.itemsSummary is list && data.itemsSummary.size() <= 30 &&
         data.orderTotal is number && data.orderTotal >= 0 &&
         data.paymentMethod in ['UPI', 'COD'] &&
+        (!('codCollected' in data) || data.codCollected is bool) &&
+        (!('codCollectedAmount' in data) || (data.codCollectedAmount is number && data.codCollectedAmount >= 0)) &&
+        (!('codCollectedAt' in data) || data.codCollectedAt is timestamp) &&
         data.commissionAmount is number && data.commissionAmount >= 0 && data.commissionAmount <= 5000 &&
         data.deliveryOtp is string && data.deliveryOtp.size() == 6 &&
         data.otpVerified is bool &&
@@ -1566,6 +1671,11 @@ service cloud.firestore {
         (!('acceptedAt' in data) || data.acceptedAt is timestamp) &&
         (!('acceptedByPartnerId' in data) || isValidId(data.acceptedByPartnerId)) &&
         (!('acceptedByPartnerCode' in data) || isSafeStr(data.acceptedByPartnerCode, 40)) &&
+        (!('pickedUpAt' in data) || data.pickedUpAt is timestamp) &&
+        (!('outForDeliveryAt' in data) || data.outForDeliveryAt is timestamp) &&
+        (!('deliveredAt' in data) || data.deliveredAt is timestamp) &&
+        (!('failedAt' in data) || data.failedAt is timestamp) &&
+        (!('returnedAt' in data) || data.returnedAt is timestamp) &&
         (!('deliveryProofUrl' in data) || isSafeStr(data.deliveryProofUrl, 220000)) &&
         (!('rejectionReason' in data) || isSafeStr(data.rejectionReason, 300)) &&
         (!('failureReason' in data) || isSafeStr(data.failureReason, 300)) &&
@@ -1633,6 +1743,25 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'phone', 'address', 'vehicleType', 'vehicleNumber', 'photoUrl',
               'isOnline', 'sharingLocation', 'currentLat', 'currentLng', 'locationUpdatedAt', 'updatedAt'
+            ]) &&
+            incoming().updatedAt == request.time
+          ) ||
+          (
+            isOwner(partnerUid) &&
+            isApprovedDeliveryPartner() &&
+            ('lastCompletedAssignmentId' in incoming()) &&
+            isValidId(incoming().lastCompletedAssignmentId) &&
+            exists(/databases/$(database)/documents/delivery_assignments/$(incoming().lastCompletedAssignmentId)) &&
+            get(/databases/$(database)/documents/delivery_assignments/$(incoming().lastCompletedAssignmentId)).data.partnerId == request.auth.uid &&
+            get(/databases/$(database)/documents/delivery_assignments/$(incoming().lastCompletedAssignmentId)).data.status != 'Delivered' &&
+            getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().lastCompletedAssignmentId)).data.partnerId == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().lastCompletedAssignmentId)).data.status == 'Delivered' &&
+            getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().lastCompletedAssignmentId)).data.updatedAt == request.time &&
+            incoming().completedDeliveries == existing().completedDeliveries + 1 &&
+            math.abs(incoming().totalEarnings - (existing().totalEarnings + get(/databases/$(database)/documents/delivery_assignments/$(incoming().lastCompletedAssignmentId)).data.commissionAmount)) < 0.01 &&
+            math.abs(incoming().walletBalance - (existing().walletBalance + get(/databases/$(database)/documents/delivery_assignments/$(incoming().lastCompletedAssignmentId)).data.commissionAmount)) < 0.01 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'completedDeliveries', 'totalEarnings', 'walletBalance', 'lastCompletedAssignmentId', 'updatedAt'
             ]) &&
             incoming().updatedAt == request.time
           )
@@ -1706,10 +1835,12 @@ service cloud.firestore {
               (
                 existing().status in ['Assigned', 'Pending Assignment'] &&
                 ('partnerCode' in get(/databases/$(database)/documents/delivery_partners/$(request.auth.uid)).data) &&
+                get(/databases/$(database)/documents/delivery_partners/$(request.auth.uid)).data.partnerCode is string &&
+                get(/databases/$(database)/documents/delivery_partners/$(request.auth.uid)).data.partnerCode.size() >= 3 &&
                 incoming().acceptedAt == request.time &&
                 incoming().acceptedByPartnerId == request.auth.uid &&
-                incoming().acceptedByPartnerCode == get(/databases/$(database)/documents/delivery_partners/$(request.auth.uid)).data.partnerCode &&
-                (existing().partnerCode.size() == 0 || existing().partnerCode == incoming().acceptedByPartnerCode)
+                incoming().acceptedByPartnerCode.trim().upper() == get(/databases/$(database)/documents/delivery_partners/$(request.auth.uid)).data.partnerCode.trim().upper() &&
+                (existing().partnerCode.size() == 0 || existing().partnerCode.trim().upper() == incoming().acceptedByPartnerCode.trim().upper())
               )
             ) &&
             (
@@ -1720,12 +1851,28 @@ service cloud.firestore {
                 (!('acceptedByPartnerCode' in existing()) || incoming().acceptedByPartnerCode == existing().acceptedByPartnerCode)
               )
             ) &&
-            (incoming().status != 'Delivered' || incoming().otpVerified == true) &&
+            (incoming().status != 'Picked Up' || !('pickedUpAt' in incoming()) || incoming().pickedUpAt == request.time) &&
+            (incoming().status != 'Out for Delivery' || !('outForDeliveryAt' in incoming()) || incoming().outForDeliveryAt == request.time) &&
+            (incoming().status != 'Delivered' || (
+              incoming().otpVerified == true &&
+              incoming().deliveredAt == request.time &&
+              (
+                existing().paymentMethod != 'COD' ||
+                (
+                  incoming().codCollected == true &&
+                  math.abs(incoming().codCollectedAmount - existing().orderTotal) < 0.01 &&
+                  incoming().codCollectedAt == request.time
+                )
+              )
+            )) &&
             (incoming().status != 'Rejected' || ('rejectionReason' in incoming() && incoming().rejectionReason.size() >= 3)) &&
-            (incoming().status != 'Failed' || ('failureReason' in incoming() && incoming().failureReason.size() >= 3)) &&
+            (incoming().status != 'Failed' || ('failureReason' in incoming() && incoming().failureReason.size() >= 3 && (!('failedAt' in incoming()) || incoming().failedAt == request.time))) &&
+            (incoming().status != 'Returned' || ('returnReason' in incoming() && incoming().returnReason.size() >= 3 && (!('returnedAt' in incoming()) || incoming().returnedAt == request.time))) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'acceptedAt', 'acceptedByPartnerId', 'acceptedByPartnerCode',
+              'pickedUpAt', 'outForDeliveryAt', 'deliveredAt', 'failedAt', 'returnedAt',
               'otpVerified', 'otpVerifiedAt', 'deliveryProofUrl',
+              'codCollected', 'codCollectedAmount', 'codCollectedAt',
               'rejectionReason', 'failureReason', 'returnReason',
               'lastLat', 'lastLng', 'locationUpdatedAt', 'timeline', 'updatedAt'
             ]) &&

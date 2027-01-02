@@ -499,6 +499,20 @@ export function AdminDeliveryTab({
                       View Uploaded Delivery Proof
                     </a>
                   )}
+                  {asg?.codCollected && (
+                    <p className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 inline-block">
+                      COD Collected: {formatMoney(asg.codCollectedAmount ?? asg.orderTotal, currency)}
+                    </p>
+                  )}
+                  {(asg?.failureReason || asg?.returnReason || asg?.rejectionReason) && (
+                    <p className="text-[11px] font-medium text-orange-800 bg-orange-50 border border-orange-200 rounded-lg px-2.5 py-1.5">
+                      {asg.status === 'Returned'
+                        ? `Return Reason: ${asg.returnReason || asg.failureReason}`
+                        : asg.status === 'Rejected'
+                        ? `Rejection Reason: ${asg.rejectionReason}`
+                        : `Failure Reason: ${asg.failureReason}`}
+                    </p>
+                  )}
 
                   <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
                     <select
