@@ -983,11 +983,8 @@ service cloud.firestore {
           (
             !isTerminalOrderStatus(existing().status) &&
             ('deliveryAssignmentId' in incoming()) &&
-            (!('deliveryAssignmentId' in existing()) || existing().deliveryAssignmentId == incoming().deliveryAssignmentId) &&
-            isAuthorizedDeliveryAssignmentSync(incoming().deliveryAssignmentId, existing().orderId, existing().trackingNumber) &&
-            incoming().status == expectedOrderStatusForDelivery(getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().deliveryAssignmentId)).data.status, existing().status) &&
-            isValidPartnerOrderPaymentUpdate(existing(), incoming(), getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().deliveryAssignmentId)).data) &&
-            (incoming().status != 'Delivered' || incoming().deliveredAt == request.time) &&
+            (!('deliveryAssignmentId' in existing()) || existing().deliveryAssignmentId == '' || existing().deliveryAssignmentId == incoming().deliveryAssignmentId) &&
+            isValidPartnerOrderSync(incoming().deliveryAssignmentId, existing(), incoming()) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'deliveryPartner', 'deliveryNotes', 'deliveredAt', 'deliveryAssignmentId', 'updatedAt']) &&
             incoming().updatedAt == request.time
           )
@@ -1102,11 +1099,8 @@ service cloud.firestore {
           (
             !isTerminalOrderStatus(existing().status) &&
             ('deliveryAssignmentId' in incoming()) &&
-            (!('deliveryAssignmentId' in existing()) || existing().deliveryAssignmentId == incoming().deliveryAssignmentId) &&
-            isAuthorizedDeliveryAssignmentSync(incoming().deliveryAssignmentId, existing().orderId, existing().trackingNumber) &&
-            incoming().status == expectedOrderStatusForDelivery(getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().deliveryAssignmentId)).data.status, existing().status) &&
-            isValidPartnerOrderPaymentUpdate(existing(), incoming(), getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().deliveryAssignmentId)).data) &&
-            (incoming().status != 'Delivered' || incoming().deliveredAt == request.time) &&
+            (!('deliveryAssignmentId' in existing()) || existing().deliveryAssignmentId == '' || existing().deliveryAssignmentId == incoming().deliveryAssignmentId) &&
+            isValidPartnerOrderSync(incoming().deliveryAssignmentId, existing(), incoming()) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'deliveryPartner', 'deliveryAssignmentId', 'deliveredAt', 'statusHistory', 'updatedAt']) &&
             incoming().updatedAt == request.time
           )
@@ -1156,11 +1150,8 @@ service cloud.firestore {
           (
             !isTerminalOrderStatus(existing().status) &&
             ('deliveryAssignmentId' in incoming()) &&
-            (!('deliveryAssignmentId' in existing()) || existing().deliveryAssignmentId == incoming().deliveryAssignmentId) &&
-            isAuthorizedDeliveryAssignmentSync(incoming().deliveryAssignmentId, existing().orderId, existing().trackingNumber) &&
-            incoming().status == expectedOrderStatusForDelivery(getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().deliveryAssignmentId)).data.status, existing().status) &&
-            isValidPartnerOrderPaymentUpdate(existing(), incoming(), getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().deliveryAssignmentId)).data) &&
-            (incoming().status != 'Delivered' || incoming().deliveredAt == request.time) &&
+            (!('deliveryAssignmentId' in existing()) || existing().deliveryAssignmentId == '' || existing().deliveryAssignmentId == incoming().deliveryAssignmentId) &&
+            isValidPartnerOrderSync(incoming().deliveryAssignmentId, existing(), incoming()) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'deliveryPartner', 'deliveryAssignmentId', 'deliveredAt', 'statusHistory', 'updatedAt']) &&
             incoming().updatedAt == request.time
           )
@@ -1210,11 +1201,8 @@ service cloud.firestore {
           (
             !isTerminalOrderStatus(existing().status) &&
             ('deliveryAssignmentId' in incoming()) &&
-            (!('deliveryAssignmentId' in existing()) || existing().deliveryAssignmentId == incoming().deliveryAssignmentId) &&
-            isAuthorizedDeliveryAssignmentSync(incoming().deliveryAssignmentId, existing().orderId, existing().trackingNumber) &&
-            incoming().status == expectedOrderStatusForDelivery(getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().deliveryAssignmentId)).data.status, existing().status) &&
-            isValidPartnerOrderPaymentUpdate(existing(), incoming(), getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().deliveryAssignmentId)).data) &&
-            (incoming().status != 'Delivered' || incoming().deliveredAt == request.time) &&
+            (!('deliveryAssignmentId' in existing()) || existing().deliveryAssignmentId == '' || existing().deliveryAssignmentId == incoming().deliveryAssignmentId) &&
+            isValidPartnerOrderSync(incoming().deliveryAssignmentId, existing(), incoming()) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'deliveryPartner', 'deliveryAssignmentId', 'deliveredAt', 'statusHistory', 'updatedAt']) &&
             incoming().updatedAt == request.time
           )
@@ -1541,15 +1529,18 @@ service cloud.firestore {
     }
 
     function isAuthorizedDeliveryAssignmentSync(assignmentId, orderId, trackingNumber) {
-      return isApprovedDeliveryPartner() &&
-        isValidId(assignmentId) &&
-        exists(/databases/$(database)/documents/delivery_assignments/$(assignmentId)) &&
-        get(/databases/$(database)/documents/delivery_assignments/$(assignmentId)).data.partnerId == request.auth.uid &&
-        get(/databases/$(database)/documents/delivery_assignments/$(assignmentId)).data.orderId == orderId &&
-        get(/databases/$(database)/documents/delivery_assignments/$(assignmentId)).data.trackingNumber == trackingNumber &&
-        getAfter(/databases/$(database)/documents/delivery_assignments/$(assignmentId)).data.partnerId == request.auth.uid &&
-        getAfter(/databases/$(database)/documents/delivery_assignments/$(assignmentId)).data.updatedAt == request.time &&
-        get(/databases/$(database)/documents/delivery_assignments/$(assignmentId)).data.status != getAfter(/databases/$(database)/documents/delivery_assignments/$(assignmentId)).data.status;
+      let asgPath = /databases/$(database)/documents/delivery_assignments/$(assignmentId);
+      let asgBefore = get(asgPath);
+      let asgAfter = getAfter(asgPath);
+      return isValidId(assignmentId) &&
+        asgBefore != null &&
+        asgAfter != null &&
+        asgBefore.data.partnerId == request.auth.uid &&
+        asgBefore.data.orderId == orderId &&
+        asgBefore.data.trackingNumber == trackingNumber &&
+        asgAfter.data.partnerId == request.auth.uid &&
+        asgAfter.data.updatedAt == request.time &&
+        asgBefore.data.status != asgAfter.data.status;
     }
 
     function expectedOrderStatusForDelivery(deliveryStatus, currentOrderStatus) {
@@ -1572,6 +1563,109 @@ service cloud.firestore {
         math.abs(asgAfter.codCollectedAmount - prev.total) < 0.01 &&
         next.paymentStatus == 'verified'
       );
+    }
+
+    function isValidPartnerOrderSync(assignmentId, prev, next) {
+      let asgPath = /databases/$(database)/documents/delivery_assignments/$(assignmentId);
+      let asgBefore = get(asgPath);
+      let asgAfter = getAfter(asgPath);
+      return isValidId(assignmentId) &&
+        asgBefore != null &&
+        asgAfter != null &&
+        asgBefore.data.partnerId == request.auth.uid &&
+        asgBefore.data.orderId == prev.orderId &&
+        asgBefore.data.trackingNumber == prev.trackingNumber &&
+        asgAfter.data.partnerId == request.auth.uid &&
+        asgAfter.data.updatedAt == request.time &&
+        asgBefore.data.status != asgAfter.data.status &&
+        next.status == expectedOrderStatusForDelivery(asgAfter.data.status, prev.status) &&
+        isValidPartnerOrderPaymentUpdate(prev, next, asgAfter.data) &&
+        (next.status != 'Delivered' || next.deliveredAt == request.time);
+    }
+
+    function isValidPartnerAssignmentUpdate(prev, next) {
+      let partnerDoc = get(/databases/$(database)/documents/delivery_partners/$(request.auth.uid));
+      return isSignedIn() &&
+        partnerDoc != null &&
+        partnerDoc.data.status == 'approved' &&
+        prev.partnerId == request.auth.uid &&
+        prev.status != 'Delivered' &&
+        prev.status != 'Returned' &&
+        prev.status != 'Rejected' &&
+        prev.status != 'Cancelled' &&
+        isValidDeliveryTransition(prev.status, next.status) &&
+        (
+          next.status != 'Accepted' ||
+          prev.status == 'Accepted' ||
+          (
+            prev.status in ['Assigned', 'Pending Assignment'] &&
+            ('partnerCode' in partnerDoc.data) &&
+            partnerDoc.data.partnerCode is string &&
+            partnerDoc.data.partnerCode.size() >= 3 &&
+            next.acceptedAt == request.time &&
+            next.acceptedByPartnerId == request.auth.uid &&
+            next.acceptedByPartnerCode.trim().upper() == partnerDoc.data.partnerCode.trim().upper() &&
+            (prev.partnerCode.size() == 0 || prev.partnerCode.trim().upper() == next.acceptedByPartnerCode.trim().upper())
+          )
+        ) &&
+        (
+          prev.status != 'Accepted' ||
+          (
+            (!('acceptedAt' in prev) || next.acceptedAt == prev.acceptedAt) &&
+            (!('acceptedByPartnerId' in prev) || next.acceptedByPartnerId == prev.acceptedByPartnerId) &&
+            (!('acceptedByPartnerCode' in prev) || next.acceptedByPartnerCode == prev.acceptedByPartnerCode)
+          )
+        ) &&
+        (next.status != 'Picked Up' || !('pickedUpAt' in next) || next.pickedUpAt == request.time) &&
+        (next.status != 'Out for Delivery' || !('outForDeliveryAt' in next) || next.outForDeliveryAt == request.time) &&
+        (next.status != 'Delivered' || (
+          next.otpVerified == true &&
+          next.deliveredAt == request.time &&
+          (
+            prev.paymentMethod != 'COD' ||
+            (
+              next.codCollected == true &&
+              math.abs(next.codCollectedAmount - prev.orderTotal) < 0.01 &&
+              next.codCollectedAt == request.time
+            )
+          )
+        )) &&
+        (next.status != 'Rejected' || ('rejectionReason' in next && next.rejectionReason.size() >= 3)) &&
+        (next.status != 'Failed' || ('failureReason' in next && next.failureReason.size() >= 3 && (!('failedAt' in next) || next.failedAt == request.time))) &&
+        (next.status != 'Returned' || ('returnReason' in next && next.returnReason.size() >= 3 && (!('returnedAt' in next) || next.returnedAt == request.time))) &&
+        next.diff(prev).affectedKeys().hasOnly([
+          'status', 'acceptedAt', 'acceptedByPartnerId', 'acceptedByPartnerCode',
+          'pickedUpAt', 'outForDeliveryAt', 'deliveredAt', 'failedAt', 'returnedAt',
+          'otpVerified', 'otpVerifiedAt', 'deliveryProofUrl',
+          'codCollected', 'codCollectedAmount', 'codCollectedAt',
+          'rejectionReason', 'failureReason', 'returnReason',
+          'lastLat', 'lastLng', 'locationUpdatedAt', 'timeline', 'updatedAt'
+        ]) &&
+        next.updatedAt == request.time;
+    }
+
+    function isValidPartnerEarningsUpdate(partnerUid, prev, next) {
+      let asgPath = /databases/$(database)/documents/delivery_assignments/$(next.lastCompletedAssignmentId);
+      let asgBefore = get(asgPath);
+      let asgAfter = getAfter(asgPath);
+      return isOwner(partnerUid) &&
+        prev.status == 'approved' &&
+        ('lastCompletedAssignmentId' in next) &&
+        isValidId(next.lastCompletedAssignmentId) &&
+        asgBefore != null &&
+        asgAfter != null &&
+        asgBefore.data.partnerId == request.auth.uid &&
+        asgBefore.data.status != 'Delivered' &&
+        asgAfter.data.partnerId == request.auth.uid &&
+        asgAfter.data.status == 'Delivered' &&
+        asgAfter.data.updatedAt == request.time &&
+        next.completedDeliveries == prev.completedDeliveries + 1 &&
+        math.abs(next.totalEarnings - (prev.totalEarnings + asgBefore.data.commissionAmount)) < 0.01 &&
+        math.abs(next.walletBalance - (prev.walletBalance + asgBefore.data.commissionAmount)) < 0.01 &&
+        next.diff(prev).affectedKeys().hasOnly([
+          'completedDeliveries', 'totalEarnings', 'walletBalance', 'lastCompletedAssignmentId', 'updatedAt'
+        ]) &&
+        next.updatedAt == request.time;
     }
 
     function isValidDeliveryPartnerDoc(data) {
@@ -1746,25 +1840,7 @@ service cloud.firestore {
             ]) &&
             incoming().updatedAt == request.time
           ) ||
-          (
-            isOwner(partnerUid) &&
-            isApprovedDeliveryPartner() &&
-            ('lastCompletedAssignmentId' in incoming()) &&
-            isValidId(incoming().lastCompletedAssignmentId) &&
-            exists(/databases/$(database)/documents/delivery_assignments/$(incoming().lastCompletedAssignmentId)) &&
-            get(/databases/$(database)/documents/delivery_assignments/$(incoming().lastCompletedAssignmentId)).data.partnerId == request.auth.uid &&
-            get(/databases/$(database)/documents/delivery_assignments/$(incoming().lastCompletedAssignmentId)).data.status != 'Delivered' &&
-            getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().lastCompletedAssignmentId)).data.partnerId == request.auth.uid &&
-            getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().lastCompletedAssignmentId)).data.status == 'Delivered' &&
-            getAfter(/databases/$(database)/documents/delivery_assignments/$(incoming().lastCompletedAssignmentId)).data.updatedAt == request.time &&
-            incoming().completedDeliveries == existing().completedDeliveries + 1 &&
-            math.abs(incoming().totalEarnings - (existing().totalEarnings + get(/databases/$(database)/documents/delivery_assignments/$(incoming().lastCompletedAssignmentId)).data.commissionAmount)) < 0.01 &&
-            math.abs(incoming().walletBalance - (existing().walletBalance + get(/databases/$(database)/documents/delivery_assignments/$(incoming().lastCompletedAssignmentId)).data.commissionAmount)) < 0.01 &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'completedDeliveries', 'totalEarnings', 'walletBalance', 'lastCompletedAssignmentId', 'updatedAt'
-            ]) &&
-            incoming().updatedAt == request.time
-          )
+          isValidPartnerEarningsUpdate(partnerUid, existing(), incoming())
         );
       allow delete: if isValidId(partnerUid) && isAdmin();
     }
@@ -1821,63 +1897,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         (
           isAdmin() ||
-          (
-            isApprovedDeliveryPartner() &&
-            existing().partnerId == request.auth.uid &&
-            existing().status != 'Delivered' &&
-            existing().status != 'Returned' &&
-            existing().status != 'Rejected' &&
-            existing().status != 'Cancelled' &&
-            isValidDeliveryTransition(existing().status, incoming().status) &&
-            (
-              incoming().status != 'Accepted' ||
-              existing().status == 'Accepted' ||
-              (
-                existing().status in ['Assigned', 'Pending Assignment'] &&
-                ('partnerCode' in get(/databases/$(database)/documents/delivery_partners/$(request.auth.uid)).data) &&
-                get(/databases/$(database)/documents/delivery_partners/$(request.auth.uid)).data.partnerCode is string &&
-                get(/databases/$(database)/documents/delivery_partners/$(request.auth.uid)).data.partnerCode.size() >= 3 &&
-                incoming().acceptedAt == request.time &&
-                incoming().acceptedByPartnerId == request.auth.uid &&
-                incoming().acceptedByPartnerCode.trim().upper() == get(/databases/$(database)/documents/delivery_partners/$(request.auth.uid)).data.partnerCode.trim().upper() &&
-                (existing().partnerCode.size() == 0 || existing().partnerCode.trim().upper() == incoming().acceptedByPartnerCode.trim().upper())
-              )
-            ) &&
-            (
-              existing().status != 'Accepted' ||
-              (
-                (!('acceptedAt' in existing()) || incoming().acceptedAt == existing().acceptedAt) &&
-                (!('acceptedByPartnerId' in existing()) || incoming().acceptedByPartnerId == existing().acceptedByPartnerId) &&
-                (!('acceptedByPartnerCode' in existing()) || incoming().acceptedByPartnerCode == existing().acceptedByPartnerCode)
-              )
-            ) &&
-            (incoming().status != 'Picked Up' || !('pickedUpAt' in incoming()) || incoming().pickedUpAt == request.time) &&
-            (incoming().status != 'Out for Delivery' || !('outForDeliveryAt' in incoming()) || incoming().outForDeliveryAt == request.time) &&
-            (incoming().status != 'Delivered' || (
-              incoming().otpVerified == true &&
-              incoming().deliveredAt == request.time &&
-              (
-                existing().paymentMethod != 'COD' ||
-                (
-                  incoming().codCollected == true &&
-                  math.abs(incoming().codCollectedAmount - existing().orderTotal) < 0.01 &&
-                  incoming().codCollectedAt == request.time
-                )
-              )
-            )) &&
-            (incoming().status != 'Rejected' || ('rejectionReason' in incoming() && incoming().rejectionReason.size() >= 3)) &&
-            (incoming().status != 'Failed' || ('failureReason' in incoming() && incoming().failureReason.size() >= 3 && (!('failedAt' in incoming()) || incoming().failedAt == request.time))) &&
-            (incoming().status != 'Returned' || ('returnReason' in incoming() && incoming().returnReason.size() >= 3 && (!('returnedAt' in incoming()) || incoming().returnedAt == request.time))) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'acceptedAt', 'acceptedByPartnerId', 'acceptedByPartnerCode',
-              'pickedUpAt', 'outForDeliveryAt', 'deliveredAt', 'failedAt', 'returnedAt',
-              'otpVerified', 'otpVerifiedAt', 'deliveryProofUrl',
-              'codCollected', 'codCollectedAmount', 'codCollectedAt',
-              'rejectionReason', 'failureReason', 'returnReason',
-              'lastLat', 'lastLng', 'locationUpdatedAt', 'timeline', 'updatedAt'
-            ]) &&
-            incoming().updatedAt == request.time
-          )
+          isValidPartnerAssignmentUpdate(existing(), incoming())
         );
       allow delete: if isValidId(assignmentId) && isAdmin();
     }
