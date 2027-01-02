@@ -247,10 +247,37 @@ jobs:
           grep -q '^android.useAndroidX=' android/gradle.properties || echo 'android.useAndroidX=true' >> android/gradle.properties
 
           npx cap sync android
+          echo "=== Adding Play Services Auth dependency to android/app/build.gradle ==="
+          node <<'EOF'
+            const fs = require("fs");
+            const p = "android/app/build.gradle";
+            let gradle = fs.readFileSync(p, "utf8");
+            const dep = "    implementation 'com.google.android.gms:play-services-auth:20.7.0'";
+            if (!gradle.includes("com.google.android.gms:play-services-auth")) {
+              const target = "implementation project(':capacitor-android')";
+              if (gradle.includes(target)) {
+                gradle = gradle.replace(target, target + "\n" + dep);
+              } else {
+                const idx = gradle.indexOf("dependencies {");
+                if (idx === -1) {
+                  console.error("ERROR: dependencies block not found in android/app/build.gradle");
+                  process.exit(1);
+                }
+                const insertAt = idx + "dependencies {".length;
+                gradle = gradle.slice(0, insertAt) + "\n" + dep + gradle.slice(insertAt);
+              }
+              fs.writeFileSync(p, gradle, "utf8");
+              console.log("Added play-services-auth:20.7.0 to android/app/build.gradle");
+            } else {
+              console.log("play-services-auth already present in android/app/build.gradle");
+            }
+          EOF
+          grep -q 'com.google.android.gms:play-services-auth:20.7.0' android/app/build.gradle
           echo "=== Verifying Capacitor GoogleAuth plugin registration ==="
           test -f android/app/src/main/assets/capacitor.plugins.json
           cat android/app/src/main/assets/capacitor.plugins.json
           grep -q 'GoogleAuth' android/app/src/main/assets/capacitor.plugins.json
+          test -f android/app/src/main/java/com/emart/shopping/EmartGoogleAuthPlugin.java
 
       - name: Compile e MART Shopping APKs (Release & Debug)
         working-directory: android-shopping/android
